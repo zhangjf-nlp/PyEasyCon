@@ -116,7 +116,8 @@ def hit_game_corner(ctx: ScriptContext, cfg: RNGConfig, end: float) -> None:
 # Extra A presses needed before the timed interaction in hit_A.
 # Used externally to compute normal_ms_min = 10000 + 3000 * extra_as.
 EXTRA_A_PRESSES = {
-    "Lapras": 3, "Eevee": 0,                                    # Gift
+    "Margicap": 3, "Lapras": 3, "Eevee": 0,                     # Gift
+    "Hitmonchan": 1, "Hitmonlee": 1,
     "Snorlax": 1, "Electrode": 0, "Hypno": 6,                   # Stationary
     "Zapdos": 0, "Articuno": 0, "Moltres": 0, "Mewtwo": 1,      # Legend
     "Omanyte": 2, "Kabuto": 2, "Aerodactyl": 2,                 # Fossil

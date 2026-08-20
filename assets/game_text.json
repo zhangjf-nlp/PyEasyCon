@@ -18,7 +18,7 @@
     "wild_categories": ["Grass", "Surfing", "SuperRod", "GoodRod", "OldRod", "RockSmash"],
     "static_pokemon_map": {
         "Fossil":      ["Omanyte", "Kabuto", "Aerodactyl"],
-        "Gift":        ["Eevee", "Lapras"],
+        "Gift":        ["Eevee", "Lapras", "Magikarp", "Hitmonchan", "Hitmonlee"],
         "GameCorner": ["Abra", "Clefairy", "Scyther", "Pinsir", "Dratini", "Porygon"],
         "Stationary":  ["Snorlax", "Electrode", "Hypno"],
         "Legend":      ["Articuno", "Zapdos", "Moltres", "Mewtwo"],
