@@ -2,13 +2,17 @@
 
 import argparse
 from collections import deque
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
+from uuid import uuid4
+from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 import cv2
@@ -31,6 +35,9 @@ class Console:
         self.logs = deque(maxlen=150)
         self.log_lock = threading.Lock()
         self.actions = threading.Lock()
+        self.rng_search = threading.Lock()
+        self.rng_targets = {}
+        self.rng_name = None
         self.shutdown = threading.Event()
         self.frame = None
         self.preview = None
@@ -124,7 +131,7 @@ class Console:
             "video": self.preview is not None,
             "device": self.device[0],
             "running": self.script_active(),
-            "script": self.script.name if self.script else None,
+            "script": self.rng_name if self.script_active() and self.rng_name else self.script.name if self.script else None,
             "has_script_file": self.script is not None,
             "key_mapping": self.key_mapping,
             "logs": logs,
@@ -174,9 +181,12 @@ class Console:
                 if self.script is None or self.script_active():
                     raise ValueError("没有可运行的脚本")
                 code = compile(self.script.read_text(encoding="utf-8-sig"), str(self.script), "exec")
+                self.rng_name = None
                 self.engine.set_script_func(None)
                 self.engine.set_code_getter(lambda: code)
                 self.engine.run(self.context, {"__file__": str(self.script), "__name__": "__main__"})
+            elif command == "rng-start":
+                self.start_rng(data.get("target"))
             elif command == "stop":
                 if self.script_active():
                     self.engine.stop()
@@ -184,6 +194,59 @@ class Console:
                         self.controller.release_all()
             else:
                 raise ValueError("未知操作")
+
+    def search_rng(self, data):
+        from rng.config import GameSettings, RNGConfig, RNGSlot
+
+        if not self.rng_search.acquire(blocking=False):
+            raise ValueError("已有查询正在运行")
+        try:
+            try:
+                worker = subprocess.run(
+                    [sys.executable, str(ASSETS.with_name("web_rng.py"))],
+                    input=json.dumps(data), capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=90,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ValueError("查询超时，请缩短预计耗时上限或收窄筛选条件") from error
+            if worker.returncode != 0 or not worker.stdout.strip():
+                self.log("Ten Lines 查询进程异常退出")
+                raise ValueError("乱数查询失败，请检查本地计算引擎")
+            payload = json.loads(worker.stdout.splitlines()[-1])
+            if "error" in payload:
+                raise ValueError(payload["error"])
+            rows = []
+            for entry in payload["targets"]:
+                config = entry["config"]
+                target = RNGSlot(config.pop("seed_hex"), config.pop("seed_time"), config.pop("advances"))
+                settings = GameSettings.from_string(config.pop("game_settings"))
+                rows.append((uuid4().hex, entry["result"], RNGConfig(
+                    **config, target=target, game_settings=settings,
+                )))
+            with self.actions:
+                self.rng_targets = {key: cfg for key, _, cfg in rows}
+            return {"targets": [{"id": key, **row} for key, row, _ in rows]}
+        finally:
+            self.rng_search.release()
+
+    def start_rng(self, key):
+        from examples.rng import run
+        from script_utils.navigation import at_user_selection
+
+        if self.script_active():
+            raise ValueError("当前有脚本在运行，请等待完成或停止后再启动")
+        target = self.rng_targets.get(key) if isinstance(key, str) else None
+        if target is None:
+            raise ValueError("目标已过期，请重新查询")
+        if not self.controller.is_connected:
+            raise ValueError("请先连接手柄")
+        if not at_user_selection(self.context):
+            raise ValueError("请将 Switch 停在火红或叶绿的用户选择界面")
+        cfg = deepcopy(target)
+        self.rng_name = f"{cfg.pokemon_species} · {cfg.target.seed_hex:04X} / {cfg.target.advances}"
+        self.engine.set_script_func(lambda ctx: run(ctx, cfg))
+        self.engine.run(self.context)
 
     def close(self):
         self.shutdown.set()
@@ -201,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         "/": ("index.html", "text/html; charset=utf-8"),
         "/style.css": ("style.css", "text/css; charset=utf-8"),
         "/console.js": ("console.js", "text/javascript; charset=utf-8"),
+        "/rng.js": ("rng.js", "text/javascript; charset=utf-8"),
     }
 
     def setup(self):
@@ -230,6 +294,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "请使用启动时显示的本地地址"})
         elif self.path == "/api/status":
             self.send_json(200, self.server.console.status())
+        elif urlsplit(self.path).path == "/api/rng-catalog":
+            from web_rng import catalog
+
+            try:
+                game = parse_qs(urlsplit(self.path).query).get("game", ["fr_nx"])[0]
+                self.send_json(200, catalog(game))
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
         elif self.path in ("/api/frame", "/api/screenshot"):
             frame = self.server.console.preview
             if self.path == "/api/screenshot":
@@ -264,8 +336,11 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("无效请求")
-            self.server.console.action(command, data)
-            result = {"ok": True}
+            if command == "rng-search":
+                result = self.server.console.search_rng(data)
+            else:
+                self.server.console.action(command, data)
+                result = {"ok": True}
         except (ValueError, OSError, SyntaxError) as error:
             self.send_json(400, {"error": str(error)})
         else:
