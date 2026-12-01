@@ -47,11 +47,18 @@ def in_wild(ctx: ScriptContext) -> bool:
     ])
 
 
+def at_user_selection(ctx: ScriptContext) -> bool:
+    return any(ctx.search_label(f"NS{theme}色系主题-由谁游玩", 70) for theme in "深浅")
+
+
 def restart(ctx: ScriptContext) -> None:
+    if at_user_selection(ctx):
+        ctx.log("已停在用户选择界面")
+        return
     ctx.log("重启游戏...")
     search_label_zysb = lambda : any(ctx.search_label(f"NS{_}色系主题-主页手柄", 70) for _ in "深浅")
     search_label_qhyh = lambda : any(ctx.search_label(f"NS{_}色系主题-切换用户", 70) for _ in "深浅")
-    search_label_ysyw = lambda : any(ctx.search_label(f"NS{_}色系主题-由谁游玩", 70) for _ in "深浅")
+    search_label_ysyw = lambda: at_user_selection(ctx)
     
     ctx.screen_record_start()
     warning = False
