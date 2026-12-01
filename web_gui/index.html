@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PyEasyCon 本地控制台">
+  <title>PyEasyCon — 控制台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><span class="mark" aria-hidden="true">✚</span>PyEasyCon</div>
+      <span class="pill" id="connection" role="status">正在连接控制台</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>控制台</h1>
+      <p id="feedback" role="status"></p>
+    </div>
+    <div class="workspace">
+      <section class="card video" aria-labelledby="video-title">
+        <div class="heading">
+          <h2 id="video-title">实时画面</h2>
+          <span class="pill" id="video-status">等待画面</span>
+        </div>
+        <div class="viewport" tabindex="0" aria-label="游戏画面和键盘控制">
+          <img id="frame" alt="采集卡实时画面" hidden>
+          <div id="empty">
+            <div class="monitor" aria-hidden="true"></div>
+            <strong>等待视频信号</strong>
+            <p>连接采集卡，或尝试其他视频设备编号。</p>
+          </div>
+        </div>
+        <div class="video-tools">
+          <form id="video-form">
+            <label for="device">视频设备</label>
+            <input id="device" type="number" min="0" max="99" required value="0">
+            <button type="submit">应用</button>
+          </form>
+          <button id="screenshot" disabled>保存截图</button>
+        </div>
+      </section>
+      <aside>
+        <section class="card pad" aria-labelledby="pad-title">
+          <div class="heading">
+            <h2 id="pad-title">手柄</h2>
+            <div class="pad-actions">
+              <button id="mapping" type="button" aria-pressed="false">映射</button>
+              <button id="connect">连接</button>
+            </div>
+          </div>
+          <div class="shoulders" aria-label="肩键">
+            <button data-button="ZL">ZL</button><button data-button="L">L</button>
+            <button data-button="R">R</button><button data-button="ZR">ZR</button>
+          </div>
+          <div class="clusters">
+            <div class="cluster" role="group" aria-label="方向键">
+              <button data-button="UP" aria-label="上">↑</button>
+              <button data-button="LEFT" aria-label="左">←</button>
+              <button data-button="RIGHT" aria-label="右">→</button>
+              <button data-button="DOWN" aria-label="下">↓</button>
+            </div>
+            <div class="cluster face" role="group" aria-label="动作键">
+              <button data-button="X">X</button><button data-button="Y">Y</button>
+              <button data-button="A">A</button><button data-button="B">B</button>
+            </div>
+          </div>
+          <div class="system-keys">
+            <button data-button="MINUS" aria-label="减号">−</button>
+            <button data-button="PLUS" aria-label="加号">+</button>
+            <button data-button="HOME">HOME</button><button data-button="CAPTURE">CAP</button>
+            <button data-button="LCLICK">L3</button><button data-button="RCLICK">R3</button>
+          </div>
+          <p class="hint" id="key-hint" role="status">点击游戏画面后使用键盘。</p>
+        </section>
+        <section class="card script" aria-labelledby="script-title">
+          <div class="heading">
+            <h2 id="script-title">脚本</h2>
+            <span id="script-status" class="pill">空闲</span>
+          </div>
+          <p id="script-name">启动时用 <code>--script</code> 指定本地脚本</p>
+          <div class="script-actions">
+            <button id="run" class="primary" disabled>运行脚本</button>
+            <button id="stop" disabled>停止</button>
+          </div>
+        </section>
+      </aside>
+      <section class="card log" aria-labelledby="log-title">
+        <div class="heading"><h2 id="log-title">运行日志</h2></div>
+        <pre id="logs" tabindex="0" aria-label="运行日志">等待控制台连接…</pre>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
