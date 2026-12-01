@@ -523,6 +523,8 @@ class EasyConGUI:
                 ret, frame = cap.read()
                 if not ret:
                     return False, 0
+                # 直读绕过了 update()，需手动应用与采集源头一致的翻转
+                frame = self.video_module.apply_flip(frame)
 
             if not label_data.get('ImgBase64'):
                 return False, 0
@@ -610,6 +612,8 @@ class EasyConGUI:
             ret, frame = cap.read()
             if not ret or frame is None:
                 return None
+            # 直读绕过了 update()，需手动应用与采集源头一致的翻转
+            frame = self.video_module.apply_flip(frame)
 
         if frame.shape[1] != 1920 or frame.shape[0] != 1080:
             self.cached_1080p_frame = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_LINEAR)

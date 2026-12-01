@@ -133,12 +133,26 @@ class VideoModule:
         
         threading.Thread(target=reconnect_worker, daemon=True).start()
     
+    def apply_flip(self, frame):
+        """按 capture.flip_vertical / flip_horizontal 配置翻转采集帧。
+
+        在采集源头（cap.read 之后）统一执行，确保 GUI 显示、录屏、
+        OCR/标签匹配、截图等所有下游拿到的帧方向一致。
+        """
+        if self.flip_vertical:
+            frame = cv2.flip(frame, 0)
+        if self.flip_horizontal:
+            frame = cv2.flip(frame, 1)
+        return frame
+
     def update(self, render: bool = True):
         """更新视频帧。render=False 时仅更新 raw_frame（供脚本 OCR 使用），不刷新 pygame Surface。"""
         if self.cap and self.cap.isOpened():
             try:
                 ret, frame = self.cap.read()
                 if ret and frame is not None:
+                    # 翻转在采集源头统一处理，raw_frame 即为方向校正后的帧
+                    frame = self.apply_flip(frame)
                     now = time.time()
                     with self.frame_lock:
                         self.raw_frame = frame
@@ -146,10 +160,6 @@ class VideoModule:
 
                     if render:
                         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                        if self.flip_vertical:
-                            frame_rgb = cv2.flip(frame_rgb, 0)
-                        if self.flip_horizontal:
-                            frame_rgb = cv2.flip(frame_rgb, 1)
                         frame_resized = cv2.resize(frame_rgb, (self.width, self.height))
                         # 复用 Surface 避免 frombuffer 频繁创建导致内存碎片
                         if self.current_frame is None:
