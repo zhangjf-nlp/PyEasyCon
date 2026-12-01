@@ -9,6 +9,24 @@ pip install -r requirements.txt
 python script_rattata.py    # 1号道路 - 草丛 - 小拉达
 ```
 
+## 网页控制台
+
+在连接采集卡和 EasyCon 控制器的电脑上，从项目目录运行：
+
+```powershell
+python run_web_gui.py
+```
+
+便携版可用 `.\Python312\python.exe run_web_gui.py`。启动后会打开本机的 `http://127.0.0.1:8765`。可以在页面上切换视频设备、保存截图、连接控制器、使用屏幕按键或键盘操作，并查看运行日志。按 Ctrl+C 退出。
+
+如需从页面运行脚本，启动时传入可信的本地 Python 文件：
+
+```powershell
+python run_web_gui.py --script path/to/script.py
+```
+
+脚本入口与原桌面编辑器一样执行文件顶层代码，脚本中可直接使用 `ctx`。桌面版的标签制作、录像和乱数／遍历／努力值参数窗口仍从原有入口打开。
+
 ## 硬件要求
 
 | 组件 | 用途 |

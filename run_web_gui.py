@@ -1,0 +1,313 @@
+"""Run the local PyEasyCon browser console."""
+
+import argparse
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+import cv2
+
+from easycon import EasyConController, GamePadKey, ScriptContext
+from easycon.config import get
+from gui.script_engine import ScriptEngine
+from modules.key_mapping import PYGAME_KEY_MAP, load_mapping_from_yaml, save_custom_to_yaml
+
+
+ASSETS = Path(__file__).with_name("web_gui")
+HOST = "127.0.0.1"
+
+
+class Console:
+    def __init__(self, device, script):
+        self.device = (device, 0)
+        self.script = script
+        self.controller = EasyConController()
+        self.logs = deque(maxlen=150)
+        self.log_lock = threading.Lock()
+        self.actions = threading.Lock()
+        self.shutdown = threading.Event()
+        self.frame = None
+        self.preview = None
+        self.engine = ScriptEngine(self.log)
+        self.context = ScriptContext(
+            controller=self.controller, get_frame=self.get_frame, log_func=self.log,
+            is_running_func=self.engine.is_running, ocr_func=self.ocr,
+            identify_pokemon_func=self.identify, ocr_name_func=self.ocr_name,
+            labels_dir=str(Path(__file__).with_name("assets") / "labels"),
+        )
+        self.context.button_map.update(LCLICK=GamePadKey.LCLICK, RCLICK=GamePadKey.RCLICK)
+        self.key_mapping = {
+            button: key for button, key in load_mapping_from_yaml().items()
+            if button in self.context.button_map and key in PYGAME_KEY_MAP
+        }
+        self.capture_thread = threading.Thread(target=self.capture, daemon=True)
+        self.capture_thread.start()
+        self.log("本地控制台已启动")
+
+    def log(self, message):
+        with self.log_lock:
+            self.logs.append(f"{time.strftime('%H:%M:%S')}  {message}")
+
+    def get_frame(self):
+        frame = self.frame
+        return None if frame is None else cv2.resize(frame, (1920, 1080))
+
+    def ocr(self, screen_type, save_path=None, **kwargs):
+        from vision import ocr_skills
+
+        frame = self.get_frame()
+        task = ocr_skills.get(screen_type)
+        if frame is None or task is None:
+            return None
+        if save_path:
+            task.save_annotated(frame, save_path)
+        result = task.run(frame, **kwargs)
+        return result
+
+    def ocr_name(self, candidates=None):
+        result = self.ocr("POKEMON_NAME", candidates=candidates or [], debug=False)
+        name = (result or {}).get("name")
+        return name if name and name.upper() != "NONE" else None
+
+    def identify(self, candidates=None, threshold=0.0):
+        from vision import identify_pokemon
+
+        frame = self.get_frame()
+        if frame is None:
+            return None, 0.0, False
+        return identify_pokemon(frame, candidates=candidates, threshold=threshold)[:3]
+
+    def capture(self):
+        attempted = None
+        while not self.shutdown.is_set():
+            device = self.device
+            if device == attempted:
+                self.shutdown.wait(0.15)
+                continue
+
+            attempted = device
+            source = cv2.VideoCapture()
+            try:
+                if not source.open(device[0], cv2.CAP_DSHOW):
+                    source.open(device[0])
+                while self.device == device and not self.shutdown.is_set():
+                    ok, frame = source.read()
+                    if not ok:
+                        self.log(f"无法读取视频设备 {device[0]}")
+                        break
+                    self.frame = frame
+                    height, width = frame.shape[:2]
+                    if width > 960:
+                        frame = cv2.resize(frame, (960, max(1, round(960 * height / width))))
+                    ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    if ok:
+                        self.preview = encoded.tobytes()
+            except cv2.error as error:
+                self.log(f"采集错误：{error}")
+            finally:
+                source.release()
+                self.frame = None
+                self.preview = None
+
+    def status(self):
+        with self.log_lock:
+            logs = list(self.logs)
+        return {
+            "connected": self.controller.is_connected,
+            "port": self.controller.port_name,
+            "video": self.preview is not None,
+            "device": self.device[0],
+            "running": self.script_active(),
+            "script": self.script.name if self.script else None,
+            "has_script_file": self.script is not None,
+            "key_mapping": self.key_mapping,
+            "logs": logs,
+        }
+
+    def script_active(self):
+        thread = self.engine.script_thread
+        return self.engine.is_running() or (thread is not None and thread.is_alive())
+
+    def action(self, command, data):
+        with self.actions:
+            if self.shutdown.is_set():
+                raise ValueError("控制台正在关闭")
+            if command == "video":
+                device = data.get("device")
+                if type(device) is not int or not 0 <= device <= 99:
+                    raise ValueError("请输入 0–99 范围内的视频设备编号")
+                self.device = (device, self.device[1] + 1)
+                self.log(f"正在打开视频设备 {device}")
+            elif command == "connect":
+                if not self.controller.is_connected and not self.controller.connect(timeout=2.0):
+                    self.log("未找到 EasyCon 控制器")
+                    raise ValueError("未找到 EasyCon 控制器")
+                self.log(f"控制器已连接 · {self.controller.port_name}")
+            elif command == "tap":
+                button = data.get("button")
+                if not isinstance(button, str) or button not in self.context.button_map:
+                    raise ValueError("未知按键")
+                if self.script_active() or not self.controller.is_connected:
+                    raise ValueError("请连接控制器，并先停止正在运行的脚本")
+                self.context.press(button)
+            elif command == "mapping":
+                button, key = data.get("button"), data.get("key")
+                if not isinstance(button, str) or button not in self.context.button_map:
+                    raise ValueError("未知手柄按键")
+                if not isinstance(key, str) or key not in PYGAME_KEY_MAP:
+                    raise ValueError("该电脑按键不支持映射")
+                mapping = dict(self.key_mapping)
+                conflict = next((other for other, value in mapping.items()
+                                 if other != button and value == key), None)
+                if conflict:
+                    raise ValueError(f"{key.upper()} 已分配给 {conflict}，请先为它设置其他键")
+                mapping[button] = key
+                save_custom_to_yaml(mapping)
+                self.key_mapping = mapping
+            elif command == "run":
+                if self.script is None or self.script_active():
+                    raise ValueError("没有可运行的脚本")
+                code = compile(self.script.read_text(encoding="utf-8-sig"), str(self.script), "exec")
+                self.engine.set_script_func(None)
+                self.engine.set_code_getter(lambda: code)
+                self.engine.run(self.context, {"__file__": str(self.script), "__name__": "__main__"})
+            elif command == "stop":
+                if self.script_active():
+                    self.engine.stop()
+                    if self.controller.is_connected:
+                        self.controller.release_all()
+            else:
+                raise ValueError("未知操作")
+
+    def close(self):
+        self.shutdown.set()
+        with self.actions:
+            if self.script_active():
+                self.engine.stop()
+            if self.controller.is_connected:
+                self.controller.release_all()
+                self.controller.disconnect()
+        self.capture_thread.join(timeout=2)
+
+
+class Handler(BaseHTTPRequestHandler):
+    files = {
+        "/": ("index.html", "text/html; charset=utf-8"),
+        "/style.css": ("style.css", "text/css; charset=utf-8"),
+        "/console.js": ("console.js", "text/javascript; charset=utf-8"),
+    }
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(4)
+
+    def send(self, status, content_type, body, download=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (ConnectionError, TimeoutError):
+            pass
+
+    def send_json(self, status, data):
+        self.send(status, "application/json", json.dumps(data).encode())
+
+    def do_GET(self):
+        if self.headers.get("Host") != self.server.authority:
+            self.send_json(403, {"error": "请使用启动时显示的本地地址"})
+        elif self.path == "/api/status":
+            self.send_json(200, self.server.console.status())
+        elif self.path in ("/api/frame", "/api/screenshot"):
+            frame = self.server.console.preview
+            if self.path == "/api/screenshot":
+                source = self.server.console.frame
+                if source is not None:
+                    ok, encoded = cv2.imencode(".png", source)
+                    if ok:
+                        self.send(200, "image/png", encoded.tobytes(), "pyeasycon.png")
+                        return
+                self.send_json(404, {"error": "采集画面尚未就绪"})
+            elif frame is not None:
+                self.send(200, "image/jpeg", frame)
+            else:
+                self.send_json(404, {"error": "采集画面尚未就绪"})
+        elif self.path in self.files:
+            name, content_type = self.files[self.path]
+            self.send(200, content_type, (ASSETS / name).read_bytes())
+        else:
+            self.send_json(404, {"error": "页面不存在"})
+
+    def do_POST(self):
+        if (self.headers.get("Host") != self.server.authority
+                or self.headers.get("Origin") != f"http://{self.server.authority}"
+                or self.headers.get("Content-Type") != "application/json"):
+            self.send_json(403, {"error": "仅接受本地控制台的操作"})
+            return
+        command = self.path.removeprefix("/api/")
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not self.path.startswith("/api/") or not 0 < size <= 1024:
+                raise ValueError("无效请求")
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError("无效请求")
+            self.server.console.action(command, data)
+            result = {"ok": True}
+        except (ValueError, OSError, SyntaxError) as error:
+            self.send_json(400, {"error": str(error)})
+        else:
+            self.send_json(200, result)
+
+    def log_message(self, *_args):
+        pass
+
+
+class ConsoleServer(ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--device", type=int, default=get("capture.device_id", 0))
+    parser.add_argument("--script", type=Path, help="Trusted local Python file using ctx")
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if args.script and not args.script.is_file():
+        parser.error("指定的脚本文件不存在")
+
+    with ConsoleServer((HOST, args.port), Handler) as server:
+        server.authority = f"{HOST}:{server.server_port}"
+        server.console = Console(args.device, args.script.resolve() if args.script else None)
+        url = f"http://{server.authority}"
+        print(f"PyEasyCon · {url}", flush=True)
+        try:
+            if not args.no_browser:
+                webbrowser.open(url)
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.console.close()
+
+
+if __name__ == "__main__":
+    main()
