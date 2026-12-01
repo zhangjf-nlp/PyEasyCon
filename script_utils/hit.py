@@ -3,23 +3,36 @@ import time
 from easycon.context import ScriptContext
 from easycon.controller import sleep
 from rng.config import RNGConfig
-from script_utils.navigation import navigate_safari_zone
+from script_utils.navigation import at_user_selection, navigate_safari_zone
 
 
-def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig) -> None:
+def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig) -> bool:
     sb, eb = cfg.game_settings.seed_button, cfg.game_settings.extra_button
     EB = eb[-1].upper() if eb in ["blackout_r", "blackout_l"] else None
     SB = {"start": "PLUS", "a": "A", "l": "L"}[sb]
     time_start = time.time()
     ctx.press("A")
     time_end = time_start + cfg.schedule.seed_ms / 1000
+    retry_at = time_start + 2.0
     while not ctx.search_label("FRLGCopyright", 90):
-        if time.time() > time_end:
-            ctx.log("版权界面等待超时 -> 递归重试")
-            return hit_init_seed(ctx, cfg)
+        now = time.time()
+        if now > time_end:
+            ctx.log("[RNG] 未在种子按键时限前看到版权画面")
+            return False
+        if retry_at is not None and now >= retry_at:
+            retry_at = None
+            if at_user_selection(ctx):
+                ctx.log("[RNG] 用户选择界面仍在，重新确认启动并重新计时")
+                time_start = time.time()
+                ctx.press("A")
+                time_end = time_start + cfg.schedule.seed_ms / 1000
         time.sleep(0.1)
     while ctx.search_label("FRLGCopyright", 90):
+        if time.time() > time_end:
+            ctx.log("[RNG] 版权画面未在种子按键时限前消失")
+            return False
         time.sleep(0.1)
+    ctx.log("[RNG] 版权画面已通过，等待种子按键")
     if cfg.seed_bias == cfg.advances_bias == 0:
         sleep(2.0)
         ctx.press("A")
@@ -35,6 +48,7 @@ def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig) -> None:
     sleep(1.0)
     ctx.press("B")
     sleep(3.0)
+    return True
 
 
 def hit_tv_frame(ctx: ScriptContext, cfg: RNGConfig) -> None:
@@ -162,13 +176,16 @@ def hit_normal_frame(ctx: ScriptContext, cfg: RNGConfig) -> bool:
         hit_A(ctx, cfg, end)
     else:
         raise NotImplementedError(cfg.rng_category)
+    return True
 
 
 def hit(ctx: ScriptContext, cfg: RNGConfig) -> bool:
     ctx.log("--- RNG 流程启动 ---")
-    hit_init_seed(ctx, cfg)
+    if not hit_init_seed(ctx, cfg):
+        return False
     if cfg.schedule.advances_ms_tv > 0:
         hit_tv_frame(ctx, cfg)
-    hit_normal_frame(ctx, cfg)
+    if not hit_normal_frame(ctx, cfg):
+        return False
     ctx.log("--- RNG 流程结束 ---")
     return True

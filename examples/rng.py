@@ -24,7 +24,11 @@ def attempt_once(ctx: ScriptContext, cfg: RNGConfig, state: Optional[SessionStat
     mode = "乱数" if cfg.advances_bias or cfg.seed_bias else "遍历"
     ctx.log(f"========== {mode}刷闪尝试第 {state.attempt_index} 次 ==========")
 
-    hit(ctx, cfg)
+    if not hit(ctx, cfg):
+        ctx.log("[RNG] 本轮按键流程失败，跳过遇敌判定和校准")
+        if state.log_dir:
+            ctx.screenshot(f"{state.log_dir}/screens/{state.attempt_index:03d}-hit-failed.png")
+        return False
 
     if cfg.rng_location.startswith("Safari Zone"):
         is_shiny, pokemon_en = check_shiny(ctx, cfg, state, state.attempt_index)
