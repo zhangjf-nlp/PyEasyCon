@@ -237,6 +237,7 @@ class ScriptContext:
         from .config import get
         record_cfg = get("record", {})
         fps = record_cfg.get("fps", 30)
+        size = (record_cfg.get("width", 640), record_cfg.get("height", 360))
         max_frames = record_cfg.get("max_frames", 0)
         interval = 1.0 / fps
         start_time = time.time()
@@ -250,9 +251,13 @@ class ScriptContext:
 
             frame = self.get_frame()
             if frame is not None:
-                self.record_frames.append(frame.copy())
-                if max_frames > 0:
-                    self.record_frames = self.record_frames[-max_frames:]
+                if (frame.shape[1], frame.shape[0]) != size:
+                    frame = cv2.resize(frame, size)
+                else:
+                    frame = frame.copy()
+                self.record_frames.append(frame)
+                if 0 < max_frames < len(self.record_frames):
+                    del self.record_frames[:-max_frames]
 
             frame_count += 1
 
