@@ -657,9 +657,9 @@ class EasyConGUI:
             self.output_panel.log(f"OCR 失败: 未知类型 {screen_type}")
             return None
         task = ocr_skills[screen_type]
-        result = task.run(frame, **kwargs)
         if save_path:
             task.save_annotated(frame, save_path)
+        result = task.run(frame, **kwargs)
         return result
 
     def log_ocr_result(self, result: dict):

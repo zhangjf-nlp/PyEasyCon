@@ -84,9 +84,11 @@ def save_ocr(state: SessionState, ocr_result: Dict[str, Any], attempt_index: int
     return entry
 
 
-def make_obs(ocr: Dict[str, Any], nature: str) -> Optional[IVsObservation]:
+def make_obs(ocr: Optional[Dict[str, Any]], nature: str) -> Optional[IVsObservation]:
     # Validate OCR values before constructing IVsObservation, to prevent
     # absurd misreads (e.g. level=256, stat=3000) from reaching the C++ layer.
+    if not ocr:
+        return None
     level = ocr.get("level")
     if not isinstance(level, int) or not (1 <= level <= 100):
         print(f"[OCR异常] level 越界: {level} (期望 1–100)")
@@ -152,6 +154,15 @@ def run_calibration(ctx: ScriptContext, state: SessionState, cfg: RNGConfig) -> 
             ctx.log(f"[convergence] fast_attempts={cfg.max_fast_attempts}")
 
 
+def read_observation(ctx: ScriptContext, screen_type: str, save_path: str):
+    started = time.monotonic()
+    ctx.log(f"[OCR] 开始识别 {screen_type}")
+    try:
+        return ctx.ocr(screen_type, save_path=save_path)
+    finally:
+        ctx.log(f"[OCR] {screen_type} 耗时 {time.monotonic() - started:.1f}s")
+
+
 def observe_pokemon(ctx: ScriptContext, state: SessionState, cfg: RNGConfig, attempt_index: int, pokemon: str) -> None:
     state.attempt_index = attempt_index
     if state.log_dir is None:
@@ -160,7 +171,11 @@ def observe_pokemon(ctx: ScriptContext, state: SessionState, cfg: RNGConfig, att
     sleep(1.0)
     if ctx.search_label('FRLG闪光', 90):
         raise ValueError(f"[异常] 队末精灵为异色 -> 停止运行")
-    ocr_caught_info = ctx.ocr("CAUGHT_INFO", save_path=f"{state.log_dir}/screens/{attempt_index:03d}-CAUGHT_INFO.png")
+    ocr_caught_info = read_observation(ctx, "CAUGHT_INFO", f"{state.log_dir}/screens/{attempt_index:03d}-CAUGHT_INFO.png")
+    if not ocr_caught_info or not ocr_caught_info.get("nature"):
+        ctx.log(f"[skip] CAUGHT_INFO 缺少性格，跳过校准 -> 样本日志见 {state.log_dir}")
+        save_ocr(state, ocr_caught_info or {}, attempt_index, pokemon)
+        return
     nature = ocr_caught_info.get("nature", "unknown")
     gender = (
         "male" if ctx.search_label("FRLG性别符号♂", 90)
@@ -175,9 +190,18 @@ def observe_pokemon(ctx: ScriptContext, state: SessionState, cfg: RNGConfig, att
     sleep(0.5)
     ctx.press("RIGHT")
     sleep(2.0)
-    ocr_caught_iv = ctx.ocr("CAUGHT_IV", save_path=f"{state.log_dir}/screens/{attempt_index:03d}-CAUGHT_IV.png")
+    ocr_caught_iv = read_observation(ctx, "CAUGHT_IV", f"{state.log_dir}/screens/{attempt_index:03d}-CAUGHT_IV.png")
+    if not ocr_caught_iv:
+        ctx.log(f"[skip] CAUGHT_IV 未返回能力值 -> 样本日志见 {state.log_dir}")
+        save_ocr(state, {}, attempt_index, pokemon)
+        return
     ocr_caught_iv["gender"] = gender
     save_ocr(state, ocr_caught_iv, attempt_index, pokemon)
+    missing = [key for key in ("level", "hp", "attack", "defense", "sp_atk", "sp_def", "speed")
+               if ocr_caught_iv.get(key) in (None, "")]
+    if missing:
+        ctx.log(f"[skip] CAUGHT_IV 缺少 {', '.join(missing)} -> 样本日志见 {state.log_dir}")
+        return
 
     obs = make_obs(ocr_caught_iv, nature)
     if obs is None:
@@ -258,7 +282,7 @@ def observe_pokemon(ctx: ScriptContext, state: SessionState, cfg: RNGConfig, att
         sleep(2.0)
         ctx.press("B")
         sleep(2.0)
-        ocr_elevated = ctx.ocr("ELEVATED", save_path=f"{state.log_dir}/screens/{attempt_index:03d}-ELEVATEDx{i+1}.png")
+        ocr_elevated = read_observation(ctx, "ELEVATED", f"{state.log_dir}/screens/{attempt_index:03d}-ELEVATEDx{i+1}.png")
         save_ocr(state, ocr_elevated, attempt_index, pokemon, candy_num=i + 1)
 
         new_obs = make_obs(ocr_elevated, nature)
