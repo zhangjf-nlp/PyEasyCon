@@ -151,7 +151,7 @@ def probe_service(provider_key: str, timeout: float = 5) -> bool:
         if provider_key == MODEL_TYPE_OLLAMA:
             host = provider.base_url.rstrip('/').removesuffix('/v1')
             return probe_ollama_native(host, timeout)
-        client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=timeout)
+        client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=timeout, max_retries=0)
         models = client.models.list()
         return len(models.data) > 0
     except Exception:
@@ -240,18 +240,14 @@ def ensure_model_init():
             return
         preferred = read_vl_config().get("type", "vllm").lower()
 
-        # 并行探测所有模型
-        probe_results = probe_all_services()
-
-        # 优先使用配置的首选类型
-        if probe_results.get(preferred):
+        if preferred in PROVIDERS and probe_service(preferred):
             current_model_type = preferred
             model_init_done = True
             return
 
         print(f"{preferred} 不可用，回退到其他模型")
 
-        # 按优先级回退
+        probe_results = probe_all_services([key for key in PROVIDERS if key != preferred])
         for mt in PROVIDERS:
             if probe_results.get(mt):
                 current_model_type = mt
