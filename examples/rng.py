@@ -87,53 +87,55 @@ def attempt_once(ctx: ScriptContext, cfg: RNGConfig, state: Optional[SessionStat
     raise NotImplementedError(cfg.rng_category)
 
 
-def launch(cfg: RNGConfig, state: SessionState = None, controller=None) -> None:
+def run(ctx: ScriptContext, cfg: RNGConfig, state: Optional[SessionState] = None) -> None:
     state = SessionState() if state is None else state
-    def main(ctx: ScriptContext) -> None:
-        init_log_dir(ctx, state, cfg)
+    init_log_dir(ctx, state, cfg)
 
-        ctx.log(f"GameSettings: {cfg.game_settings}")
-        ctx.log(f"RNGTarget: {cfg.target}")
-        ctx.log(f"SeedBias={cfg.seed_bias} AdvancesBias={cfg.advances_bias}")
-        ctx.log(
-            f"Seed takes {cfg.schedule.seed_ms}ms | TV takes {cfg.schedule.advances_ms_tv}ms "
-            f"| Normal takes {cfg.schedule.advances_ms_normal}ms"
-        )
+    ctx.log(f"GameSettings: {cfg.game_settings}")
+    ctx.log(f"RNGTarget: {cfg.target}")
+    ctx.log(f"SeedBias={cfg.seed_bias} AdvancesBias={cfg.advances_bias}")
+    ctx.log(
+        f"Seed takes {cfg.schedule.seed_ms}ms | TV takes {cfg.schedule.advances_ms_tv}ms "
+        f"| Normal takes {cfg.schedule.advances_ms_normal}ms"
+    )
 
-        if cfg.schedule.seed_ms < 35000:
-            ctx.log(f'[Warning] Too low seed time: {cfg.schedule.seed_ms}ms')
-        if cfg.schedule.advances_ms_tv < 1000:
-            ctx.log(f'[Warning] Too low TV time: {cfg.schedule.advances_ms_tv}ms')
+    if cfg.schedule.seed_ms < 35000:
+        ctx.log(f'[Warning] Too low seed time: {cfg.schedule.seed_ms}ms')
+    if cfg.schedule.advances_ms_tv < 1000:
+        ctx.log(f'[Warning] Too low TV time: {cfg.schedule.advances_ms_tv}ms')
 
-        ctx.log("校验目标是否为闪光...")
-        target_results = calibration_api(
-            game=cfg.game_version,
-            tid=cfg.trainer_id,
-            sid=cfg.secret_id,
-            method=cfg.rng_method,
-            category=cfg.rng_category,
-            location=cfg.rng_location,
-            pokemon=cfg.pokemon_species,
-            seed=f"{cfg.target.seed_hex:04X}",
-            advances=cfg.target.advances,
-            settings=cfg.game_settings,
-            seed_bias=0,
-            advances_bias=0,
-        )
-        is_target_shiny = any(r.shiny not in ("", "None") for r in target_results)
-        if not is_target_shiny:
-            ctx.log("[Warning] 目标不是闪光! 请检查配置是否正确。继续执行...")
-        else:
-            ctx.log("目标确认为闪光，开始乱数。")
+    ctx.log("校验目标是否为闪光...")
+    target_results = calibration_api(
+        game=cfg.game_version,
+        tid=cfg.trainer_id,
+        sid=cfg.secret_id,
+        method=cfg.rng_method,
+        category=cfg.rng_category,
+        location=cfg.rng_location,
+        pokemon=cfg.pokemon_species,
+        seed=f"{cfg.target.seed_hex:04X}",
+        advances=cfg.target.advances,
+        settings=cfg.game_settings,
+        seed_bias=0,
+        advances_bias=0,
+    )
+    is_target_shiny = any(r.shiny not in ("", "None") for r in target_results)
+    if not is_target_shiny:
+        ctx.log("[Warning] 目标不是闪光! 请检查配置是否正确。继续执行...")
+    else:
+        ctx.log("目标确认为闪光，开始乱数。")
 
-        if in_wild(ctx):
-            restart(ctx)
+    if in_wild(ctx):
+        restart(ctx)
 
-        while ctx.is_running():
-            if attempt_once(ctx, cfg, state):
-                break
-            restart(ctx)
+    while ctx.is_running():
+        if attempt_once(ctx, cfg, state):
+            break
+        restart(ctx)
 
-        ctx.press("CAPTURE", 3000)
+    ctx.press("CAPTURE", 3000)
 
-    run_script(main, controller=controller)
+
+def launch(cfg: RNGConfig, state: Optional[SessionState] = None, controller=None) -> None:
+    state = SessionState() if state is None else state
+    run_script(lambda ctx: run(ctx, cfg, state), controller=controller)

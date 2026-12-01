@@ -7,6 +7,7 @@
   <title>PyEasyCon — 控制台</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/console.js" defer></script>
+  <script src="/rng.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -19,6 +20,7 @@
     <div class="intro">
       <h1>控制台</h1>
       <p id="feedback" role="status"></p>
+      <a class="rng-link" href="#rng-title">查找乱数目标</a>
     </div>
     <div class="workspace">
       <section class="card video" aria-labelledby="video-title">
@@ -91,6 +93,43 @@
       <section class="card log" aria-labelledby="log-title">
         <div class="heading"><h2 id="log-title">运行日志</h2></div>
         <pre id="logs" tabindex="0" aria-label="运行日志">等待控制台连接…</pre>
+      </section>
+      <section class="card rng" aria-labelledby="rng-title">
+        <div class="heading">
+          <h2 id="rng-title">乱数目标</h2>
+          <button id="rng-language" type="button" aria-pressed="false">切换中英文</button>
+        </div>
+        <form id="rng-form">
+          <div class="rng-fields">
+            <label>版本<select name="game"><option value="fr_nx">火红 · Switch</option><option value="lg_nx">叶绿 · Switch</option></select></label>
+            <label>遇敌类型<select name="category" required></select></label>
+            <label>地点<select name="location" required></select></label>
+            <label>宝可梦<select name="pokemon" required></select></label>
+            <label>TID<input name="TID" type="number" min="0" max="65535" required></label>
+            <label>SID<input name="SID" type="number" min="0" max="65535" required></label>
+            <label>声音<select name="sound"><option value="mono">Mono</option><option value="stereo">Stereo</option><option value="any">Any</option></select></label>
+            <label>按键模式<select name="mode"><option value="h">Help</option><option value="a">L=A</option><option value="r">LR</option></select></label>
+            <label>性格<select name="nature"><option value="">全部</option></select></label>
+            <label>耗时上限（分钟）<input name="minutes" type="number" min="2" max="5" value="5" required></label>
+            <label>最低个体值<input name="minimum_ivs" placeholder="HP/攻击/防御/特攻/特防/速度"></label>
+            <label>满个体值数<select name="min_perfect" title="至少有几项个体值为 31">
+              <option value="0">0V</option><option value="1">1V</option><option value="2">2V</option>
+              <option value="3">3V</option><option value="4">4V</option><option value="5">5V</option><option value="6">6V</option>
+            </select></label>
+          </div>
+          <div class="rng-actions">
+            <button type="submit" class="primary" disabled>查询闪光</button>
+            <label class="rng-check"><input type="checkbox" name="blackout">包含 Blackout（待实机验证）</label>
+            <p id="rng-feedback" role="status"></p>
+          </div>
+        </form>
+        <div class="rng-results" id="rng-results" hidden>
+          <table>
+            <thead><tr><th>最快种子</th><th>推进数</th><th>闪光</th><th>性格</th><th>等级</th><th>个体值</th><th>生成方式</th><th>种子设置</th><th>预计耗时（含 TV）</th><th>操作</th></tr></thead>
+            <tbody id="rng-rows"></tbody>
+          </table>
+          <p class="rng-note">启动前请核对种子设置，连接手柄，并让 Switch 停在正确版本的用户选择界面。</p>
+        </div>
       </section>
     </div>
   </main>
