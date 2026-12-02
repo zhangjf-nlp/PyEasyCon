@@ -5,6 +5,7 @@ from collections import deque
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -31,6 +32,7 @@ from vision.user_picker import UserPickerError, check_user_picker
 
 ASSETS = Path(__file__).with_name("web_gui")
 HOST = "127.0.0.1"
+CALIBRATION_POINT = re.compile(r"\[calibration-point\] #(\d+) ds=([+-]\d+) dt=([+-]\d+) dn=([+-]\d+)( candidate)?")
 
 
 class Console:
@@ -41,6 +43,7 @@ class Console:
         self.script = script
         self.controller = EasyConController()
         self.logs = deque(maxlen=150)
+        self.calibration_points = []
         self.log_lock = threading.Lock()
         self.actions = threading.Lock()
         self.rng_search = threading.Lock()
@@ -78,6 +81,11 @@ class Console:
 
     def log(self, message):
         with self.log_lock:
+            if message.startswith("新建日志目录:"):
+                self.calibration_points.clear()
+            match = CALIBRATION_POINT.fullmatch(message)
+            if match:
+                self.calibration_points.append([*map(int, match.groups()[:4]), bool(match[5])])
             self.logs.append(f"{time.strftime('%H:%M:%S')}  {message}")
 
     def get_frame(self):
@@ -147,6 +155,7 @@ class Console:
     def status(self):
         with self.log_lock:
             logs = list(self.logs)
+            points = list(self.calibration_points)
         return {
             "connected": self.controller.is_connected,
             "connecting": self.connecting,
@@ -160,6 +169,7 @@ class Console:
             "has_script_file": self.script is not None,
             "key_mapping": self.key_mapping,
             "logs": logs,
+            "calibration_points": points,
         }
 
     def script_active(self):

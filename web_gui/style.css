@@ -69,6 +69,31 @@ kbd, code, pre { font-family: ui-monospace, Consolas, monospace; }
 .primary:hover:not(:disabled) { background: #bbf5e2; color: #10271f; }
 .log { grid-column: 1 / -1; }
 .log .heading { min-height: 50px; }
+.log-tabs { justify-content: flex-start; gap: 6px; }
+.log-tabs button { background: transparent; border-color: transparent; color: var(--muted); }
+.log-tabs button[aria-selected="true"] { border-color: var(--line); color: var(--mint); }
+#trajectory { border-top: 1px solid var(--line); background: #10171f; }
+.trajectory-layout { display: grid; grid-template-columns: minmax(0, 1fr) 240px; }
+#trajectory-plot { width: 100%; height: 360px; display: block; background: radial-gradient(ellipse at center, #182631, transparent 75%); }
+.trajectory-info { display: grid; align-content: center; gap: 15px; padding: 20px; border-left: 1px solid var(--line); font-size: .8125rem; color: var(--muted); }
+.trajectory-current { display: grid; gap: 10px; }
+.trajectory-info p { margin: 0; }
+#trajectory-detail { font-weight: 600; color: #e1edf4; }
+#trajectory-coordinates { min-height: 3.3em; white-space: pre-line; font-family: ui-monospace, Consolas, monospace; color: var(--mint); line-height: 1.65; }
+#trajectory-progress { height: 3px; width: 100%; border: 0; accent-color: var(--mint); appearance: none; }
+#trajectory-progress::-webkit-progress-bar { background: #2b3945; border-radius: 3px; }
+#trajectory-progress::-webkit-progress-value { background: #65cfb5; border-radius: 3px; }
+#trajectory-scale { white-space: pre-line; font-variant-numeric: tabular-nums; line-height: 1.65; }
+.trajectory-legend { display: flex; flex-wrap: wrap; gap: 14px; }
+.trajectory-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.trajectory-legend i { width: 7px; height: 7px; border-radius: 50%; }
+.trajectory-sample { background: var(--mint); }
+.trajectory-candidate { background: #a8bded; }
+@media (max-width: 680px) {
+  .trajectory-layout { grid-template-columns: 1fr; }
+  #trajectory-plot { height: 300px; }
+  .trajectory-info { border-left: 0; border-top: 1px solid var(--line); padding: 14px 18px; }
+}
 pre { margin: 0; border-top: 1px solid var(--line); background: #11171e; min-height: 115px; max-height: 210px; overflow: auto; padding: 13px 18px; white-space: pre-wrap; overflow-wrap: anywhere; color: #b8c9d9; font-size: .875rem; line-height: 1.6; }
 #feedback { color: #ffbfaa; font-size: .875rem; }
 .rng { grid-column: 1 / -1; }

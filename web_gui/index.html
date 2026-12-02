@@ -94,9 +94,29 @@
           </div>
         </section>
       </aside>
-      <section class="card log" aria-labelledby="log-title">
-        <div class="heading"><h2 id="log-title">运行日志</h2></div>
-        <pre id="logs" tabindex="0" aria-label="运行日志">等待控制台连接…</pre>
+      <section class="card log" aria-label="运行详情">
+        <div class="heading log-tabs" role="tablist" aria-label="运行详情">
+          <button id="log-tab" role="tab" aria-selected="true" aria-controls="logs" type="button">运行日志</button>
+          <button id="trajectory-tab" role="tab" aria-selected="false" aria-controls="trajectory" tabindex="-1" type="button">校准轨迹</button>
+        </div>
+        <pre id="logs" role="tabpanel" tabindex="0" aria-labelledby="log-tab">等待控制台连接…</pre>
+        <div id="trajectory" role="tabpanel" aria-labelledby="trajectory-tab" tabindex="0" hidden>
+          <div class="trajectory-layout">
+            <canvas id="trajectory-plot" role="img" aria-label="ds、dt、dn 三轴校准轨迹，dt 为竖直轴"></canvas>
+            <div class="trajectory-info">
+              <div class="trajectory-current">
+                <p id="trajectory-detail">等待校准日志。</p>
+                <p id="trajectory-coordinates"></p>
+                <progress id="trajectory-progress" max="5000" value="0" aria-label="轨迹回放进度"></progress>
+              </div>
+              <p id="trajectory-scale"></p>
+              <div class="trajectory-legend">
+                <span><i class="trajectory-sample"></i>观测</span>
+                <span><i class="trajectory-candidate"></i>候选</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
       <section class="card rng" aria-labelledby="rng-title">
         <div class="heading">

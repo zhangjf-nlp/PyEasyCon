@@ -113,9 +113,9 @@ def calibrate(ctx: ScriptContext, cfg: RNGConfig, state: SessionState) -> dict:
         time_weight = 0.8 ** (N - 1 - idx)
         slot_weight = time_weight / len(attempt.slots)
         weights.extend([slot_weight] * len(attempt.slots))
-        for i, residual in enumerate(attempt.residuals):
+        for i, (offset, residual) in enumerate(zip(attempt.offsets, attempt.residuals)):
             deltas.append(residual.to_array())
-            ctx.log(f"# {attempt.id if i==0 else '':<3} - {residual} x {slot_weight:.3f}")
+            ctx.log(f"# {attempt.id if i==0 else '':<3} - {offset} x {slot_weight:.3f}")
 
     weights = np.array(weights)                                             # (E,)
     weights = weights / weights.sum()                                       # (E,)

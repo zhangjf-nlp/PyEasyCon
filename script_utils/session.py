@@ -372,6 +372,11 @@ def observe_pokemon(ctx: ScriptContext, state: SessionState, cfg: RNGConfig, att
 
     state.attempts[attempt_index] = rng_attempt
 
+    offsets = {(offset.ds, offset.dt, offset.dn) for offset in rng_attempt.offsets}
+    ds, dt, dn = min(offsets, key=lambda point: (sum(value ** 2 for value in point), point))
+    suffix = " candidate" if len(offsets) > 1 else ""
+    ctx.log(f"[calibration-point] #{attempt_index} ds={ds:+d} dt={dt:+d} dn={dn:+d}{suffix}")
+
     if state.log_dir:
         attempt_path = f"{state.log_dir}/attempts/{attempt_index:03d}.json"
         with open(attempt_path, "w", encoding="utf-8") as f:
