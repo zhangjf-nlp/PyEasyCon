@@ -5,6 +5,7 @@ from dataclasses import asdict
 from itertools import chain
 import json
 from math import prod
+from pathlib import Path
 import sys
 
 from assets.game_text import CATEGORY_EN_TO_ZH, LOCATION_EN_TO_ZH, SPECIES_EN_TO_ZH, STATIC_POKEMON_MAP, WILD_CATEGORIES
@@ -272,7 +273,17 @@ def describe_target(row, cfg):
 
 
 def main():
-    # Machine-readable worker interface. pygame's import banner precedes the last line.
+    # Machine-readable worker interface.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "rng" / "src" / "pybind"))
+    try:
+        import calibration_bind
+    except ImportError as error:
+        print(json.dumps({"error": (
+            f"Ten Lines 本地扩展加载失败（Python {sys.version.split()[0]}）：{error}。"
+            "请用便携包内的 64 位 Python 3.12，并确认 rng/src/pybind 下包含 calibration_bind.cp312-win_amd64.pyd。"
+            "若提示 DLL 加载失败，请检查 Windows 的 Visual C++ x64 运行库。"
+        )}))
+        return
     try:
         results = find_targets(json.load(sys.stdin))
     except (ValueError, KeyError, NotImplementedError) as error:

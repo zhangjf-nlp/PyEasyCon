@@ -215,10 +215,14 @@ class Console:
                 )
             except subprocess.TimeoutExpired as error:
                 raise ValueError("查询超时，请缩短预计耗时上限或收窄筛选条件") from error
-            if worker.returncode != 0 or not worker.stdout.strip():
-                self.log("Ten Lines 查询进程异常退出")
-                raise ValueError("乱数查询失败，请检查本地计算引擎")
-            payload = json.loads(worker.stdout.splitlines()[-1])
+            try:
+                if worker.returncode != 0:
+                    raise ValueError
+                payload = json.loads(worker.stdout.strip().rsplit("\n", 1)[-1])
+            except ValueError:
+                detail = worker.stderr.strip()
+                self.log(f"Ten Lines 计算进程失败（退出码 {worker.returncode}）\n{detail[-2500:]}")
+                raise ValueError("Ten Lines 本地计算进程失败，请查看网页运行日志") from None
             if "error" in payload:
                 raise ValueError(payload["error"])
             rows = []

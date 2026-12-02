@@ -70,9 +70,10 @@
     results.hidden = true;
   }
 
-  async function request(path, body) {
+  async function request(path, body, signal) {
     const response = await fetch(path, body === undefined ? undefined : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      signal,
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "请求失败");
@@ -182,6 +183,12 @@
     pending = true;
     updateButtons();
     feedback.textContent = "正在查询…";
+    const started = performance.now();
+    const timer = setInterval(() => {
+      if (requestedRevision !== revision) return;
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      feedback.textContent = `正在计算乱数目标，已用 ${seconds} 秒。最多显示最快的 50 个结果。`;
+    }, 1000);
     const data = Object.fromEntries(new FormData(form));
     try {
       const response = await request("/api/rng-search", {
@@ -191,12 +198,15 @@
         min_perfect: data.min_perfect === "zero" ? 0 : Number(data.min_perfect),
         no_perfect: data.min_perfect === "zero",
         minimum_ivs: data.minimum_ivs.trim() ? data.minimum_ivs.trim().split(/[\s/,]+/).map(Number) : [0, 0, 0, 0, 0, 0],
-      });
+      }, AbortSignal.timeout(100000));
       if (requestedRevision === revision) render(response.targets);
       else feedback.textContent = "参数已修改，请重新查询";
     } catch (error) {
-      feedback.textContent = error.message;
+      feedback.textContent = requestedRevision !== revision ? "参数已修改，请重新查询"
+        : error.name === "TimeoutError" ? "查询超过 100 秒，未收到控制台响应。请查看运行日志。"
+        : error.message;
     } finally {
+      clearInterval(timer);
       pending = false;
       updateButtons();
     }
