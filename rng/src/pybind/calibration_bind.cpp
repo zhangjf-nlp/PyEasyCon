@@ -199,7 +199,11 @@ inline uint32_t static_generate_to_array(
         PokeRNG go(rng);
 
         uint32_t pid = go.nextUShort();
-        pid |= go.nextUShort() << 16;
+        pid |= uint32_t(go.nextUShort()) << 16;
+        uint8_t shiny = calc_shiny(pid, tsv);
+        if (filter_shiny != 255 && !(filter_shiny & shiny)) continue;
+        uint8_t nature = pid % 25;
+        if (filter_nature != -1 && filter_nature != nature) continue;
 
         uint16_t iv1 = bugged_roamer ? (go.nextUShort() & 0xFF) : go.nextUShort();
         if (method == 4) {
@@ -217,9 +221,6 @@ inline uint32_t static_generate_to_array(
 
         uint8_t ability = pid & 1;
         uint8_t gender = calc_gender(pid, gender_ratio);
-        uint8_t nature = pid % 25;
-        uint8_t shiny = calc_shiny(pid, tsv);
-
         if (check_filter(ivs, ability, gender, nature, shiny,
                          iv_min, iv_max, filter_shiny, filter_gender,
                          filter_nature, filter_ability)) {
@@ -408,15 +409,66 @@ inline uint8_t hslot(uint16_t rand_val, int encounter_type) {
 // ============================================================
 // Wild generate that writes directly to numpy array
 // ============================================================
+struct WildPidFrame {
+    uint32_t frame;
+    uint32_t pid;
+    uint32_t rng_after_pid;
+};
+
+// For each parity of the two-draw PID loop, remember the nearest PID of
+// each nature. Walking backwards makes the lookup independent of rerolls.
+static std::vector<WildPidFrame> find_shiny_wild_frames(
+    uint32_t seed, uint32_t start, uint32_t end, uint16_t tsv, uint8_t filter_shiny, int filter_nature)
+{
+    struct PidMatch {
+        uint32_t pid = 0;
+        uint32_t state = 0;
+        bool found = false;
+    };
+    std::array<std::array<PidMatch, 25>, 2> matches{};
+    std::vector<WildPidFrame> frames;
+    auto previous = [](uint32_t state) { return state * 0xEEB9EB65u + 0x0A3561A1u; };
+    uint32_t high = PokeRNG(seed, start + end + 5).getSeed();
+    for (uint32_t frame = end;; --frame) {
+        uint32_t low = previous(high);
+        uint32_t nature_state = previous(low);
+        uint32_t pid = (high & 0xFFFF0000u) | (low >> 16);
+        auto& by_nature = matches[frame & 1];
+        int pid_nature = pid % 25;
+        if (filter_nature == -1 || filter_nature == pid_nature) {
+            by_nature[pid_nature] = {pid, high, true};
+        }
+        int nature = (nature_state >> 16) % 25;
+        if (filter_nature == -1 || filter_nature == nature) {
+            auto& match = by_nature[nature];
+            if (!match.found) {
+                PokeRNG rng(nature_state);
+                do {
+                    uint32_t pid_low = rng.nextUShort();
+                    pid = (uint32_t(rng.nextUShort()) << 16) | pid_low;
+                } while (static_cast<int>(pid % 25) != nature);
+                match = {pid, rng.getSeed(), true};
+            }
+            if (filter_shiny & calc_shiny(match.pid, tsv)) {
+                frames.push_back({frame, match.pid, match.state});
+            }
+        }
+        if (frame == 0) break;
+        high = low;
+    }
+    return frames;
+}
+
 inline uint32_t wild_generate_to_array(
     uint32_t seed,
     uint32_t initial_advances,
     uint32_t max_advances,
     uint32_t offset,
-    int method,
+    const std::vector<int>& methods,
     uint16_t tsv,
     int encounter_type,
     const std::vector<std::tuple<uint16_t, uint8_t, uint8_t, uint8_t, uint8_t>>& slot_info,
+    const std::vector<uint8_t>& enabled_slots,
     const std::array<uint8_t, 6>& iv_min,
     const std::array<uint8_t, 6>& iv_max,
     uint8_t filter_shiny,
@@ -427,19 +479,26 @@ inline uint32_t wild_generate_to_array(
     uint32_t initial_seed_val,
     uint32_t seed_time_val,
     uint32_t ttv_adv,
-    int method_encoding,
     ResultRow* out,
     uint32_t out_capacity)
 {
     uint32_t out_idx = 0;
     PokeRNG rng(seed, initial_advances + offset);
 
-    for (uint32_t cnt = 0; cnt <= max_advances && out_idx < out_capacity; cnt++, rng.next()) {
-        PokeRNG go(rng);
+    const bool sparse = max_advances >= 8192 && filter_shiny >= 1 && filter_shiny <= 3;
+    const auto shiny_frames = sparse
+        ? find_shiny_wild_frames(seed, initial_advances + offset, max_advances, tsv, filter_shiny, filter_nature)
+        : std::vector<WildPidFrame>{};
+    const uint32_t count = sparse ? static_cast<uint32_t>(shiny_frames.size()) : max_advances + 1;
+    for (uint32_t index = 0; index < count && out_idx < out_capacity; index++) {
+        const auto* cached = sparse ? &shiny_frames[count - 1 - index] : nullptr;
+        uint32_t cnt = cached ? cached->frame : index;
+        PokeRNG go = cached ? PokeRNG(rng.getSeed(), cnt) : rng;
+        if (!cached) rng.next();
 
         // encounterSlot = hSlot(go.nextUShort(100), encounter)
         uint8_t enc_slot = hslot(go.nextUShort() % 100, encounter_type);
-        if (enc_slot >= slot_info.size()) continue;
+        if (enc_slot >= slot_info.size() || !enabled_slots[enc_slot]) continue;
 
         uint16_t species = std::get<0>(slot_info[enc_slot]);
         uint8_t form = std::get<1>(slot_info[enc_slot]);
@@ -453,63 +512,73 @@ inline uint32_t wild_generate_to_array(
 
         // nature = go.nextUShort(25)
         uint8_t nature_val = go.nextUShort() % 25;
+        if (filter_nature != -1 && filter_nature != nature_val) continue;
 
         // do { pid = ... } while (pid % 25 != nature)
         uint32_t pid;
-        do {
-            uint32_t pid_low = go.nextUShort();
-            uint32_t pid_high = go.nextUShort();
-            pid = (pid_high << 16) | pid_low;
-        } while (pid % 25 != nature_val);
-
-        // if (method == Method2) go.next()
-        if (method == 3) {
-            go.next();
+        if (cached) {
+            pid = cached->pid;
+            go = PokeRNG(cached->rng_after_pid);
+        } else {
+            do {
+                uint32_t pid_low = go.nextUShort();
+                uint32_t pid_high = go.nextUShort();
+                pid = (pid_high << 16) | pid_low;
+            } while (pid % 25 != nature_val);
         }
 
-        uint16_t iv1 = go.nextUShort();
-        if (method == 4) {
-            go.next();
-        }
-        uint16_t iv2 = go.nextUShort();
-
-        std::array<uint8_t, 6> ivs;
-        ivs[0] = iv1 & 31;
-        ivs[1] = (iv1 >> 5) & 31;
-        ivs[2] = (iv1 >> 10) & 31;
-        ivs[3] = (iv2 >> 5) & 31;
-        ivs[4] = (iv2 >> 10) & 31;
-        ivs[5] = iv2 & 31;
-
-        uint8_t ability = pid & 1;
-        uint8_t gender = calc_gender(pid, gender_ratio);
         uint8_t shiny = calc_shiny(pid, tsv);
+        if (filter_shiny != 255 && !(filter_shiny & shiny)) continue;
 
-        if (check_filter(ivs, ability, gender, nature_val, shiny,
-                         iv_min, iv_max, filter_shiny, filter_gender,
-                         filter_nature, filter_ability)) {
-            uint8_t hp = calc_hidden_power(ivs);
-            uint8_t hp_str = calc_hidden_power_strength(ivs);
+        for (int method : methods) {
+            PokeRNG iv_rng(go);
+            // if (method == Method2) iv_rng.next()
+            if (method == 3) {
+                iv_rng.next();
+            }
 
-            ResultRow& row = out[out_idx++];
-            row.advances = initial_advances + cnt;
-            row.pid = pid;
-            row.iv0 = ivs[0]; row.iv1 = ivs[1]; row.iv2 = ivs[2];
-            row.iv3 = ivs[3]; row.iv4 = ivs[4]; row.iv5 = ivs[5];
-            row.ability = ability;
-            row.gender = gender;
-            row.nature = nature_val;
-            row.shiny = shiny;
-            row.hidden_power = hp;
-            row.hidden_power_strength = hp_str;
-            row.initial_seed = initial_seed_val;
-            row.seed_time = seed_time_val;
-            row.ttv_advances = ttv_adv;
-            row.level = level;
-            row.encounter_slot = enc_slot;
-            row.species = species;
-            row.form = form;
-            row.method = static_cast<uint8_t>(method_encoding);
+            uint16_t iv1 = iv_rng.nextUShort();
+            if (method == 4) {
+                iv_rng.next();
+            }
+            uint16_t iv2 = iv_rng.nextUShort();
+
+            std::array<uint8_t, 6> ivs;
+            ivs[0] = iv1 & 31;
+            ivs[1] = (iv1 >> 5) & 31;
+            ivs[2] = (iv1 >> 10) & 31;
+            ivs[3] = (iv2 >> 5) & 31;
+            ivs[4] = (iv2 >> 10) & 31;
+            ivs[5] = iv2 & 31;
+
+            uint8_t ability = pid & 1;
+            uint8_t gender = calc_gender(pid, gender_ratio);
+            if (check_filter(ivs, ability, gender, nature_val, shiny,
+                             iv_min, iv_max, filter_shiny, filter_gender,
+                             filter_nature, filter_ability)) {
+                uint8_t hp = calc_hidden_power(ivs);
+                uint8_t hp_str = calc_hidden_power_strength(ivs);
+
+                ResultRow& row = out[out_idx++];
+                row.advances = initial_advances + cnt;
+                row.pid = pid;
+                row.iv0 = ivs[0]; row.iv1 = ivs[1]; row.iv2 = ivs[2];
+                row.iv3 = ivs[3]; row.iv4 = ivs[4]; row.iv5 = ivs[5];
+                row.ability = ability;
+                row.gender = gender;
+                row.nature = nature_val;
+                row.shiny = shiny;
+                row.hidden_power = hp;
+                row.hidden_power_strength = hp_str;
+                row.initial_seed = initial_seed_val;
+                row.seed_time = seed_time_val;
+                row.ttv_advances = ttv_adv;
+                row.level = level;
+                row.encounter_slot = enc_slot;
+                row.species = species;
+                row.form = form;
+                row.method = static_cast<uint8_t>(method + 4);
+            }
         }
     }
 
@@ -548,6 +617,7 @@ py::array check_seeds_wild(
 
     // Parse encounter slots info
     std::vector<std::tuple<uint16_t, uint8_t, uint8_t, uint8_t, uint8_t>> slot_info;
+    std::vector<uint8_t> enabled_slots;
     for (auto& slot : encounter_slots) {
         auto s = slot.cast<py::dict>();
         uint16_t species = s["species"].cast<uint16_t>();
@@ -555,6 +625,7 @@ py::array check_seeds_wild(
         uint8_t min_lv = s.contains("min_level") ? s["min_level"].cast<uint8_t>() : 1;
         uint8_t max_lv = s.contains("max_level") ? s["max_level"].cast<uint8_t>() : 1;
         uint8_t gr = s.contains("gender_ratio") ? s["gender_ratio"].cast<uint8_t>() : 127;
+        enabled_slots.push_back(!s.contains("enabled") || s["enabled"].cast<bool>());
         slot_info.push_back(std::make_tuple(species, form, min_lv, max_lv, gr));
     }
 
@@ -598,26 +669,23 @@ py::array check_seeds_wild(
                 ending_final_frame - ttv_adv : 0;
             uint32_t max_adv = end_adv - start_adv;
 
-            for (int m : methods) {
-                uint32_t remaining = static_cast<uint32_t>(max_results - total_results);
-                uint32_t n = wild_generate_to_array(
-                    initial_seed,
-                    start_adv + ttv_adv * 313,
-                    max_adv,
-                    offset,
-                    m,
-                    tsv,
-                    encounter_type,
-                    slot_info,
-                    iv_min, iv_max,
-                    shininess, gender, nature, filter_ability, filter_level,
-                    initial_seed, seed_time, ttv_adv,
-                    m + 4,  // wild method encoding = static method + 4
-                    out + total_results,
-                    remaining
-                );
-                total_results += n;
-            }
+            uint32_t remaining = static_cast<uint32_t>(max_results - total_results);
+            uint32_t n = wild_generate_to_array(
+                initial_seed,
+                start_adv + ttv_adv * 313,
+                max_adv,
+                offset,
+                methods,
+                tsv,
+                encounter_type,
+                slot_info, enabled_slots,
+                iv_min, iv_max,
+                shininess, gender, nature, filter_ability, filter_level,
+                initial_seed, seed_time, ttv_adv,
+                out + total_results,
+                remaining
+            );
+            total_results += n;
         }
     }
 
@@ -626,8 +694,53 @@ py::array check_seeds_wild(
     return result;
 }
 
+static py::list recover_shiny_iv_seeds(
+    const std::vector<std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>>>& ranges,
+    int method, uint16_t tsv)
+{
+    const bool method4 = method == 4;
+    const uint32_t add = method4 ? 0xE97E7B6Au : 0x6073u;
+    const uint32_t mult = method4 ? 0xC2A29A69u : 0x41C64E6Du;
+    const uint32_t mod = method4 ? 0x3A89u : 0x67D3u;
+    const uint32_t pattern = method4 ? 0x2E4Cu : 0xD3Eu;
+    const uint32_t increment = method4 ? 0x5831u : 0x4034u;
+    auto previous = [](uint32_t state) { return state * 0xEEB9EB65u + 0x0A3561A1u; };
+    py::list results;
+    for (const auto& range : ranges) {
+        const auto& low = range.first;
+        const auto& high = range.second;
+        for (int hp = low[0]; hp <= high[0]; ++hp)
+        for (int atk = low[1]; atk <= high[1]; ++atk)
+        for (int def = low[2]; def <= high[2]; ++def)
+        for (int spa = low[3]; spa <= high[3]; ++spa)
+        for (int spd = low[4]; spd <= high[4]; ++spd)
+        for (int spe = low[5]; spe <= high[5]; ++spe) {
+            const uint32_t first = uint32_t(hp | atk << 5 | def << 10) << 16;
+            const uint32_t second = uint32_t(spe | spa << 5 | spd << 10) << 16;
+            const uint32_t diff = (second - first * mult - (method4 ? add : 0)) >> 16;
+            for (uint32_t top : {0u, 0x8000u}) {
+                const uint32_t start = ((((diff ^ top) * mod + increment) >> 16) * pattern) % mod;
+                for (uint32_t bits = start; bits < 0x10000; bits += mod) {
+                    const uint32_t seed = first | bits;
+                    if (((seed * mult + add) & 0x7FFF0000u) != second) continue;
+                    for (uint32_t candidate : {seed, seed ^ 0x80000000u}) {
+                        const uint32_t pid_seed = method == 3 ? previous(candidate) : candidate;
+                        const uint32_t pid_high = previous(pid_seed);
+                        const uint32_t pid = (pid_high & 0xFFFF0000u) | (previous(pid_high) >> 16);
+                        if (calc_shiny(pid, tsv)) {
+                            results.append(py::make_tuple(py::make_tuple(hp, atk, def, spa, spd, spe), candidate));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return results;
+}
+
 PYBIND11_MODULE(calibration_bind, m) {
     m.doc() = "Gen3 calibration (StaticGenerator3) - pybind11 accelerated (standalone)";
+    m.def("recover_shiny_iv_seeds", &recover_shiny_iv_seeds);
 
     m.def("check_seeds_static", &check_seeds_static,
           py::arg("seeds"),

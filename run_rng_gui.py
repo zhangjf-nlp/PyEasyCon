@@ -27,7 +27,7 @@ from rng.tenlines_utils import (
     get_species_name,
     load_frlg_encounters,
 )
-from script_utils.hit import EXTRA_A_PRESSES
+from rng.timing import compute_normal_ms_min
 from easycon.config import get as config_get
 from easycon.controller import EasyConController
 from assets.game_text import (
@@ -800,42 +800,6 @@ class RNGGui(LaunchGUI):
 
 
 # ── 脚本生成与运行 ────────────────────────────────────
-
-SAFARI_ZONE_EXTRA_MS = {
-    ("Safari Zone Center", "Grass"):   16000,
-    ("Safari Zone Center", "Surfing"): 23000,
-    ("Safari Zone Center", "Rod"):     18000,
-    ("Safari Zone East", "Grass"):     27000,
-    ("Safari Zone East", "Surfing"):   39000,
-    ("Safari Zone East", "Rod"):       33000,
-    ("Safari Zone North", "Grass"):    31000,
-    ("Safari Zone North", "Surfing"):  41000,
-    ("Safari Zone North", "Rod"):      36000,
-    ("Safari Zone West", "Grass"):     38000,
-    ("Safari Zone West", "Surfing"):   45000,
-    ("Safari Zone West", "Rod"):       40000,
-}
-
-
-def compute_normal_ms_min(category: str, pokemon: str, location: str = "") -> int:
-    category = "Rod" if category.endswith("Rod") else category
-    if location.startswith("Safari Zone"):
-        safari_extra = SAFARI_ZONE_EXTRA_MS[(location, category)]
-        return (15000 if category == "Rod" else 10000) + safari_extra
-    elif category in ("Rod", "GameCorner"):
-        return 15000
-    elif category in ("Gift", "Stationary", "Legend", "Fossil", "Event"):
-        extra = EXTRA_A_PRESSES.get(pokemon, 0)
-        if pokemon == "Ho-Oh":
-            extra += 2
-        return 10000 + 3000 * max(extra, 0)
-    elif category == "RockSmash":
-        return 13000  # 碎岩：1 次额外 A 按键 (10000 + 3000 * 1)
-    elif category in ("Grass", "Surfing"):
-        return 10000
-    else:
-        raise NotImplementedError(category)
-
 
 # ── entry ──────────────────────────────────────────────────────────────────────
 

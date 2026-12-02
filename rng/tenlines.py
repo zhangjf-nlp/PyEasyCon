@@ -1,5 +1,6 @@
 """One-to-one Python port of ten-lines C++ searcher/initial_seed/calibration."""
 
+from itertools import product
 from typing import List, Tuple, Optional, Dict
 
 # Method enum values (matching C++ enum class Method)
@@ -200,18 +201,19 @@ class SearcherFilter:
             return True
         return nature in self.natures
 
+    def compare_shiny(self, shiny):
+        if self.shiny == 3:
+            return shiny in (1, 2)
+        return self.shiny in (None, 255, shiny)
+
     def compare_state(self, ivs, nature, shiny, gender, hp_type, encounter_slot=None):
         for i in range(6):
             if ivs[i] < self.iv_min[i] or ivs[i] > self.iv_max[i]:
                 return False
         if self.natures is not None and nature not in self.natures:
             return False
-        if self.shiny is not None and self.shiny != 255:
-            if self.shiny == 3:
-                if shiny not in (1, 2):
-                    return False
-            elif shiny != self.shiny:
-                return False
+        if not self.compare_shiny(shiny):
+            return False
         if self.gender is not None and self.gender != 255 and gender != self.gender:
             return False
         if self.hp_type is not None and hp_type != self.hp_type:
@@ -224,117 +226,114 @@ class SearcherFilter:
 # ============================================================
 # StaticSearcher3 - 1:1 port of C++ StaticSearcher3::search
 # ============================================================
+def iter_iv_seeds(iv_min, iv_max, method):
+    for ivs in product(*(range(low, high + 1) for low, high in zip(iv_min, iv_max))):
+        for seed in recover_pokerng_iv(*ivs, method):
+            yield ivs, seed
+
+
 def search_static(iv_min, iv_max, method, tsv, gender_ratio=127,
-                  bugged_roamer=False, filter_obj=None):
+                  bugged_roamer=False, filter_obj=None, iv_seeds=None):
     """Yields dicts: seed, pid, ivs, ability, gender, nature, shiny, hidden_type, hidden_power"""
     iv_advance = (method == METHOD_2)
-    for hp in range(iv_min[0], iv_max[0] + 1):
-        for atk in range(iv_min[1], iv_max[1] + 1):
-            for def_ in range(iv_min[2], iv_max[2] + 1):
-                for spa in range(iv_min[3], iv_max[3] + 1):
-                    for spd in range(iv_min[4], iv_max[4] + 1):
-                        for spe in range(iv_min[5], iv_max[5] + 1):
-                            if bugged_roamer:
-                                ivs = (hp, atk & 7, 0, 0, 0, 0)
-                            else:
-                                ivs = (hp, atk, def_, spa, spd, spe)
-                            seeds = recover_pokerng_iv(hp, atk, def_, spa, spd, spe, method)
-                            for seed in seeds:
-                                rng = seed
-                                if iv_advance:
-                                    rng = pokerngr_next(rng)
-                                # C++: pid = rng.nextUShort() << 16; pid |= rng.nextUShort();
-                                rng = pokerngr_next(rng); pid_high = rng >> 16
-                                rng = pokerngr_next(rng); pid_low = rng >> 16
-                                pid = (pid_high << 16) | pid_low
-                                nature = pid % 25
-                                if filter_obj and not filter_obj.compare_nature(nature):
-                                    continue
-                                state_seed = pokerngr_next(rng)
-                                ability = pid & 1
-                                gender = get_gender(pid, gender_ratio)
-                                shiny = get_shiny(pid, tsv)
-                                hp_type, hp_power = get_hidden_power(ivs)
-                                if filter_obj and not filter_obj.compare_state(
-                                        ivs, nature, shiny, gender, hp_type):
-                                    continue
-                                yield {
-                                    "seed": state_seed, "pid": pid, "ivs": ivs,
-                                    "ability": ability, "gender": gender, "nature": nature,
-                                    "shiny": shiny, "hidden_type": hp_type, "hidden_power": hp_power,
-                                }
+    if iv_seeds is None:
+        iv_seeds = iter_iv_seeds(iv_min, iv_max, method)
+    for ivs, seed in iv_seeds:
+        if bugged_roamer:
+            ivs = (ivs[0], ivs[1] & 7, 0, 0, 0, 0)
+        rng = seed
+        if iv_advance:
+            rng = pokerngr_next(rng)
+        # C++: pid = rng.nextUShort() << 16; pid |= rng.nextUShort();
+        rng = pokerngr_next(rng); pid_high = rng >> 16
+        rng = pokerngr_next(rng); pid_low = rng >> 16
+        pid = (pid_high << 16) | pid_low
+        nature = pid % 25
+        if filter_obj and not filter_obj.compare_nature(nature):
+            continue
+        shiny = get_shiny(pid, tsv)
+        if filter_obj and not filter_obj.compare_shiny(shiny):
+            continue
+        state_seed = pokerngr_next(rng)
+        ability = pid & 1
+        gender = get_gender(pid, gender_ratio)
+        hp_type, hp_power = get_hidden_power(ivs)
+        if filter_obj and not filter_obj.compare_state(
+                ivs, nature, shiny, gender, hp_type):
+            continue
+        yield {
+            "seed": state_seed, "pid": pid, "ivs": ivs,
+            "ability": ability, "gender": gender, "nature": nature,
+            "shiny": shiny, "hidden_type": hp_type, "hidden_power": hp_power,
+        }
 
 
 # ============================================================
 # WildSearcher3 - 1:1 port of C++ WildSearcher3::search (Lead::None only)
 # ============================================================
 def search_wild(iv_min, iv_max, method, tsv, encounter_slots,
-                encounter_type=0, filter_obj=None):
+                encounter_type=0, filter_obj=None, iv_seeds=None):
     """Yields dicts: seed, pid, ivs, ability, gender, level, nature, shiny,
     hidden_type, hidden_power, encounter_slot, species, form"""
     if isinstance(encounter_type, str):
         encounter_type = ENCOUNTER_TYPE_ALIASES.get(encounter_type, 0)
     iv_advance = (method == METHOD_2)
-    for hp in range(iv_min[0], iv_max[0] + 1):
-        for atk in range(iv_min[1], iv_max[1] + 1):
-            for def_ in range(iv_min[2], iv_max[2] + 1):
-                for spa in range(iv_min[3], iv_max[3] + 1):
-                    for spd in range(iv_min[4], iv_max[4] + 1):
-                        for spe in range(iv_min[5], iv_max[5] + 1):
-                            ivs = (hp, atk, def_, spa, spd, spe)
-                            seeds = recover_pokerng_iv(hp, atk, def_, spa, spd, spe, method)
-                            for seed in seeds:
-                                rng = seed
-                                if iv_advance:
-                                    rng = pokerngr_next(rng)
-                                # C++ (non-tanoby): pid = rng.nextUShort() << 16; pid |= rng.nextUShort();
-                                rng = pokerngr_next(rng); pid_high = rng >> 16
-                                rng = pokerngr_next(rng); pid_low = rng >> 16
-                                pid = (pid_high << 16) | pid_low
-                                nature = pid % 25
-                                if filter_obj and not filter_obj.compare_nature(nature):
-                                    continue
-                                rng = pokerngr_next(rng); next_rng = rng >> 16
-                                rng = pokerngr_next(rng); next_rng2 = rng >> 16
-                                # do-while loop matching C++ WildSearcher3::search for Lead::None
-                                while True:
-                                    if (next_rng % 25) == nature:
-                                        # C++: test[0] = rng; levelRand[0] = nextRNG2;
-                                        # encounterSlot[0] = hSlot(test[0].nextUShort(100), encounter)
-                                        test0 = rng
-                                        enc_rand = pokerngr_next(test0) >> 16
-                                        test0 = pokerngr_next(test0)  # test0 now advanced once
-                                        enc_slot = hslot(enc_rand % 100, encounter_type)
-                                        slot_valid = filter_obj is None or filter_obj.slots is None or enc_slot in filter_obj.slots
-                                        if slot_valid and enc_slot < len(encounter_slots):
-                                            slot_info = encounter_slots[enc_slot]
-                                            species = slot_info.get("species", 0)
-                                            form = slot_info.get("form", 0)
-                                            gender_ratio = slot_info.get("gender_ratio", 127)
-                                            min_lv = slot_info.get("min_level", 1)
-                                            max_lv = slot_info.get("max_level", 1)
-                                            level = min_lv + (next_rng2 % (max_lv - min_lv + 1))
-                                            ability = pid & 1
-                                            gender = get_gender(pid, gender_ratio)
-                                            shiny = get_shiny(pid, tsv)
-                                            hp_type, hp_power = get_hidden_power(ivs)
-                                            if filter_obj is None or filter_obj.compare_state(
-                                                    ivs, nature, shiny, gender, hp_type, enc_slot):
-                                                # C++: state = WildSearcherState(test[i].next(), ...)
-                                                state_seed = pokerngr_next(test0)
-                                                yield {
-                                                    "seed": state_seed, "pid": pid, "ivs": ivs,
-                                                    "ability": ability, "gender": gender, "level": level,
-                                                    "nature": nature, "shiny": shiny,
-                                                    "hidden_type": hp_type, "hidden_power": hp_power,
-                                                    "encounter_slot": enc_slot,
-                                                    "species": species, "form": form,
-                                                }
-                                    hunt_nature = ((next_rng << 16) | next_rng2) % 25
-                                    if hunt_nature == nature:
-                                        break
-                                    rng = pokerngr_next(rng); next_rng = rng >> 16
-                                    rng = pokerngr_next(rng); next_rng2 = rng >> 16
+    if iv_seeds is None:
+        iv_seeds = iter_iv_seeds(iv_min, iv_max, method)
+    for ivs, seed in iv_seeds:
+        rng = seed
+        if iv_advance:
+            rng = pokerngr_next(rng)
+        # C++ (non-tanoby): pid = rng.nextUShort() << 16; pid |= rng.nextUShort();
+        rng = pokerngr_next(rng); pid_high = rng >> 16
+        rng = pokerngr_next(rng); pid_low = rng >> 16
+        pid = (pid_high << 16) | pid_low
+        nature = pid % 25
+        if filter_obj and not filter_obj.compare_nature(nature):
+            continue
+        shiny = get_shiny(pid, tsv)
+        if filter_obj and not filter_obj.compare_shiny(shiny):
+            continue
+        rng = pokerngr_next(rng); next_rng = rng >> 16
+        rng = pokerngr_next(rng); next_rng2 = rng >> 16
+        # do-while loop matching C++ WildSearcher3::search for Lead::None
+        while True:
+            if (next_rng % 25) == nature:
+                # C++: test[0] = rng; levelRand[0] = nextRNG2;
+                # encounterSlot[0] = hSlot(test[0].nextUShort(100), encounter)
+                test0 = rng
+                enc_rand = pokerngr_next(test0) >> 16
+                test0 = pokerngr_next(test0)  # test0 now advanced once
+                enc_slot = hslot(enc_rand % 100, encounter_type)
+                slot_valid = filter_obj is None or filter_obj.slots is None or enc_slot in filter_obj.slots
+                if slot_valid and enc_slot < len(encounter_slots):
+                    slot_info = encounter_slots[enc_slot]
+                    species = slot_info.get("species", 0)
+                    form = slot_info.get("form", 0)
+                    gender_ratio = slot_info.get("gender_ratio", 127)
+                    min_lv = slot_info.get("min_level", 1)
+                    max_lv = slot_info.get("max_level", 1)
+                    level = min_lv + (next_rng2 % (max_lv - min_lv + 1))
+                    ability = pid & 1
+                    gender = get_gender(pid, gender_ratio)
+                    hp_type, hp_power = get_hidden_power(ivs)
+                    if filter_obj is None or filter_obj.compare_state(
+                            ivs, nature, shiny, gender, hp_type, enc_slot):
+                        # C++: state = WildSearcherState(test[i].next(), ...)
+                        state_seed = pokerngr_next(test0)
+                        yield {
+                            "seed": state_seed, "pid": pid, "ivs": ivs,
+                            "ability": ability, "gender": gender, "level": level,
+                            "nature": nature, "shiny": shiny,
+                            "hidden_type": hp_type, "hidden_power": hp_power,
+                            "encounter_slot": enc_slot,
+                            "species": species, "form": form,
+                        }
+            hunt_nature = ((next_rng << 16) | next_rng2) % 25
+            if hunt_nature == nature:
+                break
+            rng = pokerngr_next(rng); next_rng = rng >> 16
+            rng = pokerngr_next(rng); next_rng2 = rng >> 16
 
 
 # ============================================================
@@ -728,6 +727,14 @@ def calibration_wild_pybind(seeds, initial_advances, max_advances, offset, metho
 
     filter_level = level_min if level_min == level_max else 0
 
+    filter_slots = filter_obj.slots if filter_obj is not None else None
+    if filter_slots is not None:
+        enabled_slots = set(filter_slots)
+        encounter_slots = [
+            {**slot, "enabled": index in enabled_slots}
+            for index, slot in enumerate(encounter_slots)
+        ]
+
     # Call C++ function - returns numpy structured array
     arr = calibration_bind.check_seeds_wild(
         seeds=seed_tuples,
@@ -748,7 +755,6 @@ def calibration_wild_pybind(seeds, initial_advances, max_advances, offset, metho
     )
 
     # Convert numpy array to list of dicts
-    filter_slots = filter_obj.slots if filter_obj is not None and hasattr(filter_obj, 'slots') else None
     results = []
     for row in arr:
         enc_slot = int(row["f18"])

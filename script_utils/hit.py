@@ -3,6 +3,7 @@ import time
 from easycon.context import ScriptContext
 from easycon.controller import sleep
 from rng.config import RNGConfig
+from rng.timing import EXTRA_A_PRESSES
 from script_utils.navigation import at_user_selection, navigate_safari_zone
 
 
@@ -125,18 +126,6 @@ def hit_game_corner(ctx: ScriptContext, cfg: RNGConfig, end: float) -> None:
     ctx.press('A')
     sleep(3.0)
     ctx.press("B")
-
-
-# Extra A presses needed before the timed interaction in hit_A.
-# Used externally to compute normal_ms_min = 10000 + 3000 * extra_as.
-EXTRA_A_PRESSES = {
-    "Margicap": 3, "Lapras": 3, "Eevee": 0,                     # Gift
-    "Hitmonchan": 1, "Hitmonlee": 1,
-    "Snorlax": 1, "Electrode": 0, "Hypno": 6,                   # Stationary
-    "Zapdos": 0, "Articuno": 0, "Moltres": 0, "Mewtwo": 1,      # Legend
-    "Omanyte": 2, "Kabuto": 2, "Aerodactyl": 2,                 # Fossil
-    "Deoxys": 0, "Lugia": 0, "Ho-Oh": 0,                        # Event
-}
 
 
 def hit_A(ctx: ScriptContext, cfg: RNGConfig, end: float) -> None:

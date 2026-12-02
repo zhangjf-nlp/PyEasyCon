@@ -1,8 +1,10 @@
 """Search launchable Ten Lines targets and rank them by the script's TV timing."""
 
+from bisect import bisect_left, bisect_right
 from dataclasses import asdict
-from itertools import islice
+from itertools import chain
 import json
+from math import prod
 import sys
 
 from assets.game_text import CATEGORY_EN_TO_ZH, LOCATION_EN_TO_ZH, SPECIES_EN_TO_ZH, STATIC_POKEMON_MAP, WILD_CATEGORIES
@@ -10,13 +12,14 @@ from rng.config import GameSettings, RNGConfig, RNGSlot
 from rng.tenlines import (
     HELD_BUTTON_OFFSETS, SearcherFilter, calibration_static, calibration_wild,
     get_contiguous_seed_list, load_frlg_seed_data,
+    iter_iv_seeds, pokerng_distance, search_static, search_wild,
 )
 from rng.tenlines_utils import (
     ENCOUNTER_TYPE_MAP, METHOD_NAMES, NATURES, enrich_slots_with_gender, get_encounter,
     get_personal, get_species_id, get_species_name, load_frlg_encounters,
-    make_calibration_result, parse_method,
+    make_calibration_result,
 )
-from run_rng_gui import compute_normal_ms_min
+from rng.timing import compute_normal_ms_min
 
 
 GAMES = {"fr_nx": "火红 · Switch", "lg_nx": "叶绿 · Switch"}
@@ -29,6 +32,9 @@ RESULT_LIMIT = 50
 SEED_BIAS = -4000
 ADVANCE_BIAS = -10000
 OVERHEAD_MS = 10150  # Seed hold, menu confirmation and TV open/close waits.
+COMBINED_WILD_METHOD = 7  # Native binding checks Wild 1, 2 and 4 together.
+REVERSE_IV_LIMIT = 15_000_000
+PYTHON_REVERSE_IV_LIMIT = 650_000
 
 
 def catalog(game):
@@ -81,14 +87,37 @@ def estimate_ms(cfg):
     return schedule.seed_ms + schedule.advances_ms_tv + schedule.advances_ms_normal + OVERHEAD_MS
 
 
+def reverse_iv_ranges(minimum, maximum, min_perfect, limit):
+    if not min_perfect:
+        ranges = [(minimum, maximum)]
+    else:
+        ranges = []
+        for mask in range(64):
+            if mask.bit_count() < min_perfect:
+                continue
+            low = [31 if mask & (1 << index) else iv for index, iv in enumerate(minimum)]
+            high = [31 if mask & (1 << index) else min(iv, 30) for index, iv in enumerate(maximum)]
+            if all(a <= b for a, b in zip(low, high)):
+                ranges.append((low, high))
+    combinations = sum(prod(b - a + 1 for a, b in zip(low, high)) for low, high in ranges)
+    return ranges if combinations <= limit else None
+
+
 def find_targets(data):
     game = data.get("game")
-    options = catalog(game)
+    if not isinstance(game, str) or game not in GAMES:
+        raise ValueError("请选择支持的游戏版本")
     category, location, pokemon = (data.get(key) for key in ("category", "location", "pokemon"))
     if not all(isinstance(value, str) for value in (category, location, pokemon)):
         raise ValueError("请选择遇敌类型、地点和宝可梦")
-    wild = category in options["wild"]
-    allowed = options["wild"][category].get(location, []) if wild else options["static"].get(category, [])
+    wild = category in WILD_CATEGORIES
+    encounter = get_encounter(location, category, game) if wild else None
+    if wild:
+        allowed = {get_species_name(slot["species"]) for slot in encounter["slots"]} if encounter else set()
+    else:
+        allowed = STATIC_POKEMON_MAP.get(category, ())
+        if category == "GameCorner" and pokemon == ("Pinsir" if game == "fr_nx" else "Scyther"):
+            allowed = ()
     if pokemon not in allowed or (not wild and location != category):
         raise ValueError("宝可梦与当前版本或地点不匹配")
     tid = bounded_int(data, "TID", 0, 65535)
@@ -105,12 +134,13 @@ def find_targets(data):
             type(iv) is not int or not 0 <= iv <= 31 for iv in minimum_ivs):
         raise ValueError("最低个体值需按 HP/攻击/防御/特攻/特防/速度填写六个 0–31 的整数")
     min_perfect = bounded_int({"min_perfect": data.get("min_perfect", 0)}, "min_perfect", 0, 6)
+    if min_perfect == 6:
+        minimum_ivs = [31] * 6
 
     method = "All Wild Methods" if wild else "Static 1"
-    methods, _ = parse_method(method)
+    encounter_type = ENCOUNTER_TYPE_MAP[category] if wild else None
     normal_min = compute_normal_ms_min(category, pokemon, location)
     species = get_species_id(pokemon)
-    encounter = get_encounter(location, category, game) if wild else None
     enrich_slots_with_gender(encounter)
     slots = encounter["slots"] if encounter else []
     filter_obj = SearcherFilter(
@@ -118,60 +148,115 @@ def find_targets(data):
         iv_min=minimum_ivs, iv_max=[31] * 6,
         slots=[index for index, slot in enumerate(slots) if slot["species"] == species] if wild else None,
     )
-    candidates = launch_seeds(game, sound, mode, data.get("blackout") is True)
+    include_blackout = data.get("blackout") is True
     targets = {}
+    tsv = tid ^ sid
+    gender_ratio = None if wild else get_personal(species, game)["gender"]
 
     def rank(pair):
         row, cfg = pair
         return estimate_ms(cfg), cfg.game_settings.extra_button != "none", row.seed, row.advances
 
-    def scan(batch, max_advances, cutoff):
-        if max_advances < 10000:
+    def record(hit, settings, cutoff):
+        seed = hit["initial_seed"]
+        row = make_calibration_result(hit, seed)
+        cfg = RNGConfig(
+            game_version=game, trainer_id=tid, secret_id=sid, game_settings=settings,
+            pokemon_species=pokemon, rng_category=category, rng_location=location,
+            rng_method=method, target=RNGSlot(seed, row.seed_time, row.advances),
+            seed_bias=SEED_BIAS, advances_bias=ADVANCE_BIAS, normal_ms_min=normal_min,
+        )
+        if estimate_ms(cfg) > cutoff:
             return
-        entries = [entry for _, entry, _ in batch]
-        settings_by_seed = {entry["initial_seed"]: settings for _, entry, settings in batch}
-        for gen_method in methods:
-            if wild:
-                hits = calibration_wild(entries, 10000, max_advances, 0, gen_method, tid ^ sid, slots,
-                                        encounter_type=ENCOUNTER_TYPE_MAP[category], filter_obj=filter_obj)
-            else:
-                hits = calibration_static(entries, 10000, max_advances, 0, gen_method, tid ^ sid,
-                                          gender_ratio=get_personal(species, game)["gender"], filter_obj=filter_obj)
-            for hit in hits:
-                if min_perfect and hit["ivs"].count(31) < min_perfect:
-                    continue
-                seed = hit["initial_seed"]
-                row = make_calibration_result(hit, seed)
-                cfg = RNGConfig(
-                    game_version=game, trainer_id=tid, secret_id=sid, game_settings=settings_by_seed[seed],
-                    pokemon_species=pokemon, rng_category=category, rng_location=location,
-                    rng_method=method, target=RNGSlot(seed, row.seed_time, row.advances),
-                    seed_bias=SEED_BIAS, advances_bias=ADVANCE_BIAS, normal_ms_min=normal_min,
-                )
-                if estimate_ms(cfg) > cutoff:
-                    continue
-                identity = (row.pid, hit["ivs"], row.level)
-                choice = (row, cfg)
-                if identity not in targets or rank(choice) < rank(targets[identity]):
-                    targets[identity] = choice
+        identity = (row.pid, hit["ivs"], row.level)
+        choice = (row, cfg)
+        if identity not in targets or rank(choice) < rank(targets[identity]):
+            targets[identity] = choice
 
-    # A small initial search often fills the list and tightens the bound
-    # before the first full scan. Sparse filters still use the full time budget.
-    if candidates:
-        scan(candidates[:12], 80000, max_ms)
-        targets = dict(sorted(targets.items(), key=lambda item: rank(item[1]))[:RESULT_LIMIT])
-    source = iter(candidates)
-    while batch := list(islice(source, 12)):
-        cutoff = max(estimate_ms(cfg) for _, cfg in targets.values()) if len(targets) == RESULT_LIMIT else max_ms
-        first_seed_ms = int((batch[0][0][0] - SEED_BIAS) / RNGConfig.fps_seed * 1000)
-        remaining = cutoff - first_seed_ms - OVERHEAD_MS
-        # Derive the upper bound with the rest of the budget at TV speed.
-        max_advances = int((remaining - normal_min) * RNGConfig.fps_tv / 1000
-                           + 2 * normal_min * RNGConfig.fps_normal / 1000 + ADVANCE_BIAS) + 1
-        if max_advances < 10000:
+    def advance_limit(seed_time, cutoff):
+        seed_ms = int((seed_time - SEED_BIAS) / RNGConfig.fps_seed * 1000)
+        remaining = cutoff - seed_ms - OVERHEAD_MS
+        return int((remaining - normal_min) * RNGConfig.fps_tv / 1000
+                   + 2 * normal_min * RNGConfig.fps_normal / 1000 + ADVANCE_BIAS) + 1
+
+    from rng.src.pybind import calibration_bind
+
+    recover = getattr(calibration_bind, "recover_shiny_iv_seeds", None)
+    reverse_limit = REVERSE_IV_LIMIT if recover is not None else PYTHON_REVERSE_IV_LIMIT
+    ranges = reverse_iv_ranges(filter_obj.iv_min, filter_obj.iv_max, min_perfect, reverse_limit)
+    if ranges is not None:
+        reverse_hits = []
+        for gen_method in (1, 3, 4) if wild else (1,):
+            if recover is None:
+                iv_seeds = chain.from_iterable(iter_iv_seeds(low, high, gen_method) for low, high in ranges)
+            else:
+                iv_seeds = recover(ranges, gen_method, tsv)
+            if wild:
+                hits = search_wild(None, None, gen_method, tsv, slots, encounter_type, filter_obj, iv_seeds)
+            else:
+                hits = search_static(None, None, gen_method, tsv, gender_ratio, filter_obj=filter_obj, iv_seeds=iv_seeds)
+            reverse_hits.extend((hit, gen_method + 4 if wild else gen_method) for hit in hits)
+        if not reverse_hits:
+            return []
+
+        candidates = launch_seeds(game, sound, mode, include_blackout)
+        launchable = sorted([
+            (pokerng_distance(0, entry["initial_seed"]), limit, entry, settings)
+            for _, entry, settings in candidates
+            if (limit := advance_limit(entry["seed_time"], max_ms)) >= 10000
+        ], key=lambda candidate: candidate[0])
+        if not launchable:
+            return []
+        maximum_distance = max(limit for _, limit, _, _ in launchable)
+        wrap = [(start - (1 << 32), limit, entry, settings)
+                for start, limit, entry, settings in launchable if start >= (1 << 32) - maximum_distance]
+        launchable = wrap + launchable
+        starts = [start for start, _, _, _ in launchable]
+        for hit, hit_method in reverse_hits:
+            frame = pokerng_distance(0, hit["seed"])
+            lower = bisect_left(starts, frame - maximum_distance)
+            upper = bisect_right(starts, frame - 10000)
+            for start, limit, entry, settings in launchable[lower:upper]:
+                advances = frame - start
+                if advances <= limit:
+                    record({**hit, **entry, "advances": advances, "method": hit_method}, settings, max_ms)
+        return sorted(targets.values(), key=rank)[:RESULT_LIMIT]
+
+    def scan(entry, settings, min_advances, max_advances):
+        if wild:
+            hits = calibration_wild([entry], min_advances, max_advances, 0, COMBINED_WILD_METHOD,
+                                    tsv, slots, encounter_type=encounter_type, filter_obj=filter_obj)
+        else:
+            hits = calibration_static([entry], min_advances, max_advances, 0, 1, tsv,
+                                      gender_ratio=gender_ratio, filter_obj=filter_obj)
+        for hit in hits:
+            if not min_perfect or hit["ivs"].count(31) >= min_perfect:
+                if not wild:
+                    hit["method"] = 1
+                record(hit, settings, max_ms)
+
+    # Search the fastest playable window first. Extend each seed only when
+    # that window cannot supply enough results.
+    candidates = launch_seeds(game, sound, mode, include_blackout)
+    next_frame = [10000] * len(candidates)
+    window = min(max_ms, 75_000)
+    while True:
+        cutoff = window
+        for index, (_, entry, settings) in enumerate(candidates):
+            max_advances = advance_limit(entry["seed_time"], cutoff)
+            if max_advances < 10000:
+                break
+            if max_advances < next_frame[index]:
+                continue
+            scan(entry, settings, next_frame[index], max_advances)
+            next_frame[index] = max_advances + 1
+            if len(targets) >= RESULT_LIMIT:
+                targets = dict(sorted(targets.items(), key=lambda item: rank(item[1]))[:RESULT_LIMIT])
+                cutoff = min(window, max(estimate_ms(cfg) for _, cfg in targets.values()))
+        if window == max_ms or (len(targets) == RESULT_LIMIT and
+                                all(estimate_ms(cfg) <= window for _, cfg in targets.values())):
             break
-        scan(batch, max_advances, cutoff)
-        targets = dict(sorted(targets.items(), key=lambda item: rank(item[1]))[:RESULT_LIMIT])
+        window = min(window * 2, max_ms)
     return sorted(targets.values(), key=rank)
 
 
