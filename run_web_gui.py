@@ -15,6 +15,11 @@ from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
+# 与其他入口（launch_gui.py / run_rng_gui.py 等）保持一致：把本目录放到 sys.path
+# 最前面。Python312\python312._pth 里写死了开发机路径，而 ._pth 模式下脚本所在
+# 目录不会自动进 sys.path，不插入这一行就会 import 到另一份代码。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import cv2
 
 from easycon import EasyConController, GamePadKey, ScriptContext
