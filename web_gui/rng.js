@@ -76,7 +76,7 @@
       signal,
     });
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "请求失败");
+    if (!response.ok) throw Object.assign(new Error(payload.error || "请求失败"), { code: payload.code });
     return payload;
   }
 
@@ -132,6 +132,7 @@
   async function start(id) {
     pending = true;
     updateButtons();
+    feedback.textContent = "正在检查 Switch 用户选择画面…";
     try {
       await request("/api/rng-start", { target: id });
       if (status) status = { ...status, running: true };
@@ -139,6 +140,9 @@
       document.getElementById("video-title").scrollIntoView();
     } catch (error) {
       feedback.textContent = error.message;
+      if (error.code === "rng_preflight") {
+        window.alert(`${error.message}\n请复位到启动软件的用户选择界面，并选中最左侧的用户后再试。`);
+      }
     } finally {
       pending = false;
       updateButtons();

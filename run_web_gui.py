@@ -26,6 +26,7 @@ from easycon import EasyConController, GamePadKey, ScriptContext
 from easycon.config import get, set as set_config
 from gui.script_engine import ScriptEngine
 from modules.key_mapping import PYGAME_KEY_MAP, load_mapping_from_yaml, save_custom_to_yaml
+from vision.user_picker import UserPickerError, check_user_picker
 
 
 ASSETS = Path(__file__).with_name("web_gui")
@@ -269,7 +270,6 @@ class Console:
 
     def start_rng(self, key):
         from examples.rng import run
-        from script_utils.navigation import at_user_selection
 
         if self.script_active():
             raise ValueError("当前有脚本在运行，请等待完成或停止后再启动")
@@ -278,8 +278,9 @@ class Console:
             raise ValueError("目标已过期，请重新查询")
         if not self.controller.is_connected:
             raise ValueError("请先连接手柄")
-        if not at_user_selection(self.context):
-            raise ValueError("请将 Switch 停在火红或叶绿的用户选择界面")
+        self.log("[RNG] 正在检查 Switch 用户选择画面（Qwen 8B）")
+        check_user_picker(self.preview)
+        self.log("[RNG] 启动前画面检查通过")
         cfg = deepcopy(target)
         self.rng_name = f"{cfg.pokemon_species} · {cfg.target.seed_hex:04X} / {cfg.target.advances}"
         self.engine.set_script_func(lambda ctx: run(ctx, cfg))
@@ -378,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.server.console.action(command, data)
                 result = {"ok": True}
+        except UserPickerError as error:
+            self.send_json(400, {"code": "rng_preflight", "error": str(error)})
         except (ValueError, OSError, SyntaxError) as error:
             self.send_json(400, {"error": str(error)})
         else:
