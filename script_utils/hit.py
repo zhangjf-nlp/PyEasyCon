@@ -7,7 +7,7 @@ from rng.timing import EXTRA_A_PRESSES
 from script_utils.navigation import at_user_selection, navigate_safari_zone
 
 
-def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig) -> bool:
+def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig, *, log_seed_ready: bool = True) -> bool:
     sb, eb = cfg.game_settings.seed_button, cfg.game_settings.extra_button
     EB = eb[-1].upper() if eb in ["blackout_r", "blackout_l"] else None
     SB = {"start": "PLUS", "a": "A", "l": "L"}[sb]
@@ -33,7 +33,8 @@ def hit_init_seed(ctx: ScriptContext, cfg: RNGConfig) -> bool:
             ctx.log("[RNG] 版权画面未在种子按键时限前消失")
             return False
         time.sleep(0.1)
-    ctx.log("[RNG] 版权画面已通过，等待种子按键")
+    if log_seed_ready:
+        ctx.log("[RNG] 版权画面已通过，等待种子按键")
     if cfg.seed_bias == cfg.advances_bias == 0:
         sleep(2.0)
         ctx.press("A")
@@ -169,9 +170,9 @@ def hit_normal_frame(ctx: ScriptContext, cfg: RNGConfig) -> bool:
     return True
 
 
-def hit(ctx: ScriptContext, cfg: RNGConfig) -> bool:
+def hit(ctx: ScriptContext, cfg: RNGConfig, *, log_seed_ready: bool = True) -> bool:
     ctx.log("--- RNG 流程启动 ---")
-    if not hit_init_seed(ctx, cfg):
+    if not hit_init_seed(ctx, cfg, log_seed_ready=log_seed_ready):
         return False
     if cfg.schedule.advances_ms_tv > 0:
         hit_tv_frame(ctx, cfg)
