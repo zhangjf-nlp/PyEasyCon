@@ -188,7 +188,8 @@
         game: data.game, category: data.category, location: data.location, pokemon: data.pokemon,
         TID: Number(data.TID), SID: Number(data.SID), minutes: Number(data.minutes),
         sound: data.sound, mode: data.mode, nature: data.nature || null, blackout: data.blackout === "on",
-        min_perfect: Number(data.min_perfect),
+        min_perfect: data.min_perfect === "zero" ? 0 : Number(data.min_perfect),
+        no_perfect: data.min_perfect === "zero",
         minimum_ivs: data.minimum_ivs.trim() ? data.minimum_ivs.trim().split(/[\s/,]+/).map(Number) : [0, 0, 0, 0, 0, 0],
       });
       if (requestedRevision === revision) render(response.targets);

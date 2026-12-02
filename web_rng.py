@@ -136,6 +136,9 @@ def find_targets(data):
     min_perfect = bounded_int({"min_perfect": data.get("min_perfect", 0)}, "min_perfect", 0, 6)
     if min_perfect == 6:
         minimum_ivs = [31] * 6
+    no_perfect = data.get("no_perfect") is True
+    if no_perfect and (min_perfect or 31 in minimum_ivs):
+        raise ValueError("0V 与当前最低个体值要求冲突")
 
     method = "All Wild Methods" if wild else "Static 1"
     encounter_type = ENCOUNTER_TYPE_MAP[category] if wild else None
@@ -145,7 +148,7 @@ def find_targets(data):
     slots = encounter["slots"] if encounter else []
     filter_obj = SearcherFilter(
         natures={NATURES.index(nature)} if nature else None, shiny=3,
-        iv_min=minimum_ivs, iv_max=[31] * 6,
+        iv_min=minimum_ivs, iv_max=[30 if no_perfect else 31] * 6,
         slots=[index for index, slot in enumerate(slots) if slot["species"] == species] if wild else None,
     )
     include_blackout = data.get("blackout") is True

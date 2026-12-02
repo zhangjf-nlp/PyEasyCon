@@ -112,8 +112,8 @@
             <label>性格<select name="nature"><option value="">全部</option></select></label>
             <label>耗时上限（分钟）<input name="minutes" type="number" min="2" max="5" value="5" required></label>
             <label>最低个体值<input name="minimum_ivs" placeholder="HP/攻击/防御/特攻/特防/速度"></label>
-            <label>满个体值数<select name="min_perfect" title="至少有几项个体值为 31">
-              <option value="0">0V</option><option value="1">1V</option><option value="2">2V</option>
+            <label>满个体值数<select name="min_perfect" title="Any 不限；0V 要求没有满项；1V 至 6V 为最低满项数">
+              <option value="">Any</option><option value="zero">0V</option><option value="1">1V</option><option value="2">2V</option>
               <option value="3">3V</option><option value="4">4V</option><option value="5">5V</option><option value="6">6V</option>
             </select></label>
           </div>
