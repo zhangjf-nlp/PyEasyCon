@@ -93,6 +93,12 @@ function displayStatus() {
   document.dispatchEvent(new CustomEvent("console-status", { detail: state }));
   element("stop").disabled = !running || actionPending;
   element("screenshot").disabled = !state?.video;
+  for (const axis of ["horizontal", "vertical"]) {
+    const button = element(`flip-${axis}`);
+    const enabled = state?.[`flip_${axis}`];
+    button.disabled = typeof enabled !== "boolean" || actionPending;
+    button.setAttribute("aria-pressed", String(enabled === true));
+  }
   displayPad(connected, running);
   if (state && configuredDevice !== state.device) {
     element("device").value = state.device;
@@ -201,6 +207,9 @@ element("video-form").addEventListener("submit", (event) => {
   event.preventDefault();
   action("video", { device: element("device").valueAsNumber });
 });
+for (const axis of ["horizontal", "vertical"]) {
+  element(`flip-${axis}`).addEventListener("click", () => action("video-flip", { axis }));
+}
 element("screenshot").addEventListener("click", () => window.location.assign("/api/screenshot"));
 viewport.addEventListener("click", () => viewport.focus());
 document.addEventListener("keydown", (event) => {

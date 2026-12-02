@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cv2
 
 from easycon import EasyConController, GamePadKey, ScriptContext
-from easycon.config import get
+from easycon.config import get, set as set_config
 from gui.script_engine import ScriptEngine
 from modules.key_mapping import PYGAME_KEY_MAP, load_mapping_from_yaml, save_custom_to_yaml
 
@@ -35,6 +35,8 @@ HOST = "127.0.0.1"
 class Console:
     def __init__(self, device, script):
         self.device = (device, 0)
+        self.video_flip = (bool(get("capture.flip_horizontal", False)),
+                           bool(get("capture.flip_vertical", False)))
         self.script = script
         self.controller = EasyConController()
         self.logs = deque(maxlen=150)
@@ -124,6 +126,9 @@ class Console:
                     if not ok:
                         self.log(f"无法读取视频设备 {device[0]}")
                         break
+                    horizontal, vertical = self.video_flip
+                    if horizontal or vertical:
+                        frame = cv2.flip(frame, -1 if horizontal and vertical else int(horizontal))
                     self.frame = frame
                     height, width = frame.shape[:2]
                     if width > 960:
@@ -147,6 +152,8 @@ class Console:
             "port": self.controller.port_name,
             "video": self.preview is not None,
             "device": self.device[0],
+            "flip_horizontal": self.video_flip[0],
+            "flip_vertical": self.video_flip[1],
             "running": self.script_active(),
             "script": self.rng_name if self.script_active() and self.rng_name else self.script.name if self.script else None,
             "has_script_file": self.script is not None,
@@ -166,8 +173,17 @@ class Console:
                 device = data.get("device")
                 if type(device) is not int or not 0 <= device <= 99:
                     raise ValueError("请输入 0–99 范围内的视频设备编号")
+                set_config("capture.device_id", device)
                 self.device = (device, self.device[1] + 1)
                 self.log(f"正在打开视频设备 {device}")
+            elif command == "video-flip":
+                axis = data.get("axis")
+                if axis not in ("horizontal", "vertical"):
+                    raise ValueError("请选择有效的翻转方向")
+                horizontal, vertical = self.video_flip
+                enabled = not (horizontal if axis == "horizontal" else vertical)
+                set_config(f"capture.flip_{axis}", enabled)
+                self.video_flip = (enabled, vertical) if axis == "horizontal" else (horizontal, enabled)
             elif command == "connect":
                 if not self.controller.is_connected and not self.controller.connect(timeout=2.0):
                     self.log("未找到 EasyCon 控制器")

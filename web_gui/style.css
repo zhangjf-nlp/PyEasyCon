@@ -27,8 +27,11 @@ aside { display: grid; gap: 18px; }
 .heading, .video-tools { min-height: 62px; padding: 12px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .pill { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 999px; color: var(--muted); background: #212932; font-size: .875rem; white-space: nowrap; }
 .pill.active { color: var(--mint); background: #203832; }
-.viewport { aspect-ratio: 16 / 9; display: grid; place-items: center; background: radial-gradient(ellipse at center, #1d2934, #10161d 76%); border-block: 1px solid var(--line); text-align: center; }
-.viewport img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.viewport { position: relative; aspect-ratio: 16 / 9; display: grid; place-items: center; background: radial-gradient(ellipse at center, #1d2934, #10161d 76%); border-block: 1px solid var(--line); text-align: center; }
+.viewport img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.video-tools, .video-actions { flex-wrap: wrap; }
+.video-actions { display: flex; gap: 8px; }
+.video-actions [aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
 #empty { padding: 16px; }
 #empty p { color: var(--muted); font-size: .875rem; margin-top: 8px; }
 .monitor { width: 42px; height: 29px; margin: 0 auto 19px; border: 2px solid #71869a; border-radius: 5px; position: relative; }
