@@ -61,6 +61,17 @@ class Console:
         self.capture_thread = threading.Thread(target=self.capture, daemon=True)
         self.capture_thread.start()
         self.log("本地控制台已启动")
+        self.connecting = True
+        threading.Thread(target=self.auto_connect, daemon=True).start()
+
+    def auto_connect(self):
+        try:
+            self.action("connect", {})
+        except (ValueError, OSError) as error:
+            if not self.shutdown.is_set():
+                self.log(f"手柄自动连接失败，可在网页上重试 · {error}")
+        finally:
+            self.connecting = False
 
     def log(self, message):
         with self.log_lock:
@@ -132,6 +143,7 @@ class Console:
             logs = list(self.logs)
         return {
             "connected": self.controller.is_connected,
+            "connecting": self.connecting,
             "port": self.controller.port_name,
             "video": self.preview is not None,
             "device": self.device[0],

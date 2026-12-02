@@ -83,11 +83,12 @@ function displayStatus() {
   const connected = Boolean(state?.connected);
   const running = Boolean(state?.running);
   updateKeyMapping(state?.key_mapping);
-  badge("connection", connected ? `手柄已连接 · ${state.port}` : state ? "手柄未连接" : "控制台离线", connected);
+  badge("connection", connected ? `手柄已连接 · ${state.port}`
+    : state?.connecting ? "正在连接手柄…" : state ? "手柄未连接" : "控制台离线", connected);
   badge("video-status", state?.video ? "采集中" : "等待画面", state?.video);
   badge("script-status", running ? "运行中" : "空闲", running);
   element("script-name").textContent = state?.script || "启动时用 --script 指定本地脚本";
-  element("connect").disabled = !state || connected || running || actionPending;
+  element("connect").disabled = !state || connected || state.connecting || running || actionPending;
   element("run").disabled = !(state?.has_script_file ?? state?.script) || running || actionPending;
   document.dispatchEvent(new CustomEvent("console-status", { detail: state }));
   element("stop").disabled = !running || actionPending;
