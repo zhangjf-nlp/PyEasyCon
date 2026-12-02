@@ -29,6 +29,8 @@ python run_web_gui.py --script path/to/script.py
 
 网页的「查找乱数目标」使用本地 Ten Lines 引擎，根据版本、遇敌条件、TID、SID 和属性筛选查找火红／叶绿的闪光目标。结果按实际脚本的 TV 加速时序估算耗时，每个目标保留最快的种子和对应设置。声音默认 Mono，也可查 Stereo 或同时查询两种。Blackout 默认不参与查询，勾选后结果会标明尚待实机验证。启动前请核对种子设置、连接手柄并将 Switch 停在正确游戏的用户选择界面，再点击结果行上的「启动刷闪」。网页目标启动无需传入 `--script`。
 
+分发 Windows 便携包时，请一起打包 `启动-Web控制台.bat`、安装好依赖的 64 位 `Python312/`、`web_rng.py`、`rng/resources/` 和 `rng/src/pybind/calibration_bind.cp312-win_amd64.pyd`，并保持项目目录结构。Ten Lines 搜索由网页控制台启动本地子进程，无需另外开启服务。
+
 ## 硬件要求
 
 | 组件 | 用途 |

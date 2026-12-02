@@ -82,7 +82,7 @@ echo   [OK] Python extracted
 :: Enable site-packages and add project root to sys.path
 echo   Configuring Python search path...
 powershell -NoProfile -Command ^
-    "Set-Content '%PTH_FILE%' @('python312.zip', '%ROOT_DIR%', '', 'import site')"
+    "Set-Content '%PTH_FILE%' @('python312.zip', '..', '', 'import site')"
 
 :: -- Step 2/6: Download portable Git -----------------
 :check_git

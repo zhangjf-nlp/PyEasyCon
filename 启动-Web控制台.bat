@@ -1,5 +1,5 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal DisableDelayedExpansion
 title EasyCon Web Console
 
 cd /d "%~dp0"
@@ -23,10 +23,11 @@ rem   --port 8766    use another port
 rem   --no-browser   do not open the browser automatically
 rem   --device 1     use another capture device
 "%PYTHON_EXE%" -u "%ROOT_DIR%\run_web_gui.py" %*
+set "EXIT_CODE=%ERRORLEVEL%"
 
-if errorlevel 1 (
+if not "%EXIT_CODE%"=="0" (
     echo.
     echo The web console exited. Check the messages above.
     pause
 )
-exit /b 0
+exit /b %EXIT_CODE%
